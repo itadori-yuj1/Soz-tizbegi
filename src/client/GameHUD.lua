@@ -5,6 +5,8 @@
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
+local Sfx = require(script.Parent.Sfx)
+
 local HUD = {}
 HUD.__index = HUD
 
@@ -146,7 +148,11 @@ function HUD:_tick()
 	local ratio = math.clamp(remaining / self._turnTime, 0, 1)
 	self._barFill.Size = UDim2.fromScale(ratio, 1)
 	self._barFill.BackgroundColor3 = Color3.fromHSV(0.33 * ratio, 0.75, 0.9) -- зелёный -> красный
-	self._barText.Text = tostring(math.ceil(remaining))
+	local secs = math.ceil(remaining)
+	if tostring(secs) ~= self._barText.Text and secs <= 3 and secs > 0 then
+		Sfx.play("tick") -- тик-так на последних секундах
+	end
+	self._barText.Text = tostring(secs)
 end
 
 function HUD:_stopTimer()

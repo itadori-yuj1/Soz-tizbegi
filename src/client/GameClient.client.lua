@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Keyboard = require(script.Parent.Keyboard)
 local GameHUD = require(script.Parent.GameHUD)
+local Sfx = require(script.Parent.Sfx)
 
 local player = Players.LocalPlayer
 local remotes = ReplicatedStorage:WaitForChild("SozRemotes")
@@ -117,6 +118,7 @@ tableState.OnClientEvent:Connect(function(p)
 	elseif p.type == "word" then
 		hud:onWord(p.by, p.word)
 	elseif p.type == "reject" then
+		Sfx.play("reject")
 		hud:toast(REJECT_TEXT[p.reason] or "Қате")
 	elseif p.type == "timeout" then
 		hud:onTimeout(p.who, p.lives)

@@ -4,6 +4,8 @@
 --   kb.Submitted:Connect(function(text) ... end)
 --   kb:setEnabled(false) -- когда не твой ход
 
+local Sfx = require(script.Parent.Sfx)
+
 local Keyboard = {}
 Keyboard.__index = Keyboard
 
@@ -102,8 +104,9 @@ function Keyboard.new(parent)
 	-- Буквы
 	for i, letters in ROWS do
 		local row = makeRow(i)
-		for _, letter in letters do
+		for col, letter in letters do
 			makeButton(row, letter, 1 / 12 - 0.006, KAZAKH_ONLY[letter] and COLOR_KAZAKH or COLOR_KEY, function()
+				Sfx.play("key", 0.9 + (col - 1) * 0.03 + (i - 1) * 0.05) -- у каждой клавиши своя высота
 				self:_append(letter)
 			end)
 		end
@@ -112,9 +115,11 @@ function Keyboard.new(parent)
 	-- Нижний ряд: стереть / отправить
 	local actions = makeRow(#ROWS + 1)
 	makeButton(actions, "Өшіру", 0.32, COLOR_ACTION, function()
+		Sfx.play("delete")
 		self:_backspace()
 	end)
 	makeButton(actions, "Жіберу", 0.64, COLOR_SEND, function()
+		Sfx.play("send")
 		self:_submit()
 	end)
 
