@@ -22,6 +22,7 @@ local currentPack: KeySoundsConfig.Pack? = nil
 local keyPool: { Sound } = {}
 local keyIndex = 0
 local singles: { [string]: Sound } = {}
+local speedMul: { [string]: number } = {} -- множитель тона, если звук взят из запасного
 
 local folder = Instance.new("Folder")
 folder.Name = "KeySounds"
@@ -42,6 +43,7 @@ local function clear()
 	folder:ClearAllChildren() -- уничтожает все Sound прошлого пака
 	table.clear(keyPool)
 	table.clear(singles)
+	table.clear(speedMul)
 	keyIndex = 0
 end
 
@@ -66,7 +68,7 @@ local function playSingle(name: string, speed: number)
 	end
 	local s = singles[name]
 	if s then
-		fire(s, speed)
+		fire(s, speed * (speedMul[name] or 1))
 	end
 end
 
@@ -86,17 +88,28 @@ function KeySoundPlayer.SetPack(packId: string)
 			keyPool[#keyPool + 1] = s
 		end
 	end
-	local function single(name: string, id: string, fallback: string?)
-		local s = newSound(name, id ~= "" and id or (fallback or ""))
+	-- Если своего звука нет, берём запасной и меняем тон, чтобы кнопки звучали по-разному
+	local function single(name: string, id: string, fallbacks: { { string | number } })
+		local useId, mul = id, 1
+		if useId == "" then
+			for _, f in fallbacks do
+				if (f[1] :: string) ~= "" then
+					useId, mul = f[1] :: string, f[2] :: number
+					break
+				end
+			end
+		end
+		local s = newSound(name, useId)
 		if s then
 			singles[name] = s
+			speedMul[name] = mul
 		end
 	end
-	single("Backspace", pack.BackspaceSoundId)
-	single("Submit", pack.SubmitSoundId)
-	single("Accepted", pack.AcceptSoundId, pack.SubmitSoundId)
-	single("Rejected", pack.RejectSoundId, pack.BackspaceSoundId)
-	single("Tick", pack.TickSoundId)
+	single("Backspace", pack.BackspaceSoundId, { { pack.KeySoundId, 0.75 } })
+	single("Submit", pack.SubmitSoundId, { { pack.KeySoundId, 1.25 } })
+	single("Accepted", pack.AcceptSoundId, { { pack.SubmitSoundId, 1 }, { pack.KeySoundId, 1.15 } })
+	single("Rejected", pack.RejectSoundId, { { pack.BackspaceSoundId, 1 }, { pack.KeySoundId, 0.7 } })
+	single("Tick", pack.TickSoundId, {})
 
 	-- Предзагрузка, чтобы первое нажатие не запаздывало
 	task.spawn(function()
