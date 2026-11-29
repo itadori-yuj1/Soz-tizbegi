@@ -78,6 +78,10 @@ function KazakhRules.firstLetter(word)
 	return word:sub(1, utf8.offset(word, 2) - 1)
 end
 
+function KazakhRules.lastLetter(word)
+	return word:sub(utf8.offset(word, -1))
+end
+
 -- Следующая буква: идём с конца слова назад, пока не найдём «играбельную».
 -- isPlayable(letter) -> bool решает вызывающий (учитывает словарь и уже использованные слова).
 -- таң -> ң мёртвая -> «а»;  тың -> ң, ы мёртвые -> «т».

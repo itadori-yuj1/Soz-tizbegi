@@ -31,6 +31,9 @@ function TableGame.new(dict, seats, tableStateRemote)
 		exhausted = false,
 		onEnd = nil,
 		onWord = nil,
+		center = nil, -- центр стола (для камеры клиента), задаёт TableService
+		nextIn = nil, -- через сколько секунд следующая партия за столом (для экрана итогов)
+		letterFrom = nil, -- буква, с которой сработало правило отката (иначе nil)
 	}, TableGame)
 
 	-- Буква играбельна, если на неё достаточно слов в словаре и остались неиспользованные
@@ -116,6 +119,8 @@ end
 -- Выбор следующей буквы после слова (правило «предпоследней буквы» и его обобщение)
 function TableGame:_advanceLetter(word)
 	self.letter = Rules.nextLetter(word, self._isPlayable) or self:_randomPlayableLetter()
+	local last = Rules.lastLetter(word)
+	self.letterFrom = (self.letter ~= last) and last or nil
 	if not self.letter then
 		self.exhausted = true -- слова закончились
 	end
@@ -229,6 +234,7 @@ function TableGame:_playTurn(seat)
 		who = seat.name,
 		whoId = seat.player and seat.player.UserId or nil,
 		letter = self.letter,
+		fromLetter = self.letterFrom,
 		deadline = self.deadline, -- в workspace:GetServerTimeNow(): клиент считает остаток сам
 		turnTime = turnTime,
 		round = self.round,
@@ -271,7 +277,7 @@ function TableGame:run()
 	self.used[startWord] = true
 	self.chain[1] = startWord
 	self:_advanceLetter(startWord)
-	self:_broadcast({ type = "start", startWord = startWord, seats = self:_snapshot() })
+	self:_broadcast({ type = "start", startWord = startWord, seats = self:_snapshot(), center = self.center })
 	if self.onWord then
 		self.onWord(startWord)
 	end
@@ -300,7 +306,14 @@ function TableGame:_finish()
 		end
 	end
 	self.running = false
-	self:_broadcast({ type = "end", winner = winner and winner.name or nil, words = #self.chain })
+	-- reward: заглушка под монеты/очки
+	self:_broadcast({
+		type = "end",
+		winner = winner and winner.name or nil,
+		words = #self.chain,
+		nextIn = self.nextIn,
+		reward = { coins = 0 },
+	})
 	if self.onEnd then
 		self.onEnd(self, winner)
 	end

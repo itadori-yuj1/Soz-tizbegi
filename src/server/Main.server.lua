@@ -25,6 +25,7 @@ end
 local tableState = makeRemote("TableState") -- сервер -> клиент
 local submitWord = makeRemote("SubmitWord") -- клиент -> сервер
 local joinPractice = makeRemote("JoinPractice") -- клиент -> сервер
+local leaveMatch = makeRemote("LeaveMatch") -- клиент -> сервер («Шығу»)
 
 -- Словарь
 local dict = Dictionary.new(ServerStorage:WaitForChild("WordData"))
@@ -81,6 +82,16 @@ joinPractice.OnServerEvent:Connect(function(player, level, botCount)
 	end
 	gameOf[player] = g
 	task.spawn(g.run, g)
+end)
+
+leaveMatch.OnServerEvent:Connect(function(player)
+	local g = gameOf[player]
+	if g then
+		g:removePlayer(player)
+	end
+	if tables:isSeated(player) then
+		tables:unseat(player)
+	end
 end)
 
 Players.PlayerRemoving:Connect(function(player)

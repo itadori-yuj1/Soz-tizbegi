@@ -38,6 +38,22 @@ function TableService:isSeated(player)
 	return self.seatedAt[player] ~= nil
 end
 
+-- Поднять игрока со стула (кнопка «Шығу»). Остальное сделает _onSeat.
+function TableService:unseat(player)
+	local tbl = self.seatedAt[player]
+	if not tbl then
+		return
+	end
+	for _, seat in tbl.seats do
+		if tbl.seatPlayer[seat] == player then
+			local hum = seat.Occupant
+			if hum then
+				hum.Sit = false
+			end
+		end
+	end
+end
+
 -- ===== построение лобби =====
 
 function TableService:_build()
@@ -120,6 +136,7 @@ function TableService:_buildTable(index, capacity, center, folder)
 		game = nil,
 		lastWord = nil,
 		label = label,
+		center = center,
 	}
 	self.tables[index] = tbl
 	self:_updateSign(tbl)
@@ -254,6 +271,8 @@ function TableService:_startGame(tbl)
 		end
 	end
 
+	game.center = tbl.center
+	game.nextIn = Config.POST_GAME_DELAY
 	game.onWord = function(word)
 		self:_updateSign(tbl, nil, word)
 	end

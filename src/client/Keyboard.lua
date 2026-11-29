@@ -27,8 +27,10 @@ local COLOR_KAZAKH = Color3.fromRGB(46, 120, 96)
 local COLOR_ACTION = Color3.fromRGB(190, 70, 70)
 local COLOR_SEND = Color3.fromRGB(50, 110, 200)
 
-function Keyboard.new(parent)
+-- opts.showDisplay = false: не рисовать своё поле ввода (его показывает MatchHud)
+function Keyboard.new(parent, opts)
 	local self = setmetatable({ _text = "", _enabled = true, _buttons = {} }, Keyboard)
+	local showDisplay = not (opts and opts.showDisplay == false)
 
 	local changed = Instance.new("BindableEvent")
 	local submitted = Instance.new("BindableEvent")
@@ -40,7 +42,7 @@ function Keyboard.new(parent)
 	frame.Name = "KazakhKeyboard"
 	frame.AnchorPoint = Vector2.new(0.5, 1)
 	frame.Position = UDim2.fromScale(0.5, 0.995)
-	frame.Size = UDim2.fromScale(0.98, 0.46)
+	frame.Size = UDim2.fromScale(0.98, showDisplay and 0.46 or 0.40)
 	frame.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
 	frame.BackgroundTransparency = 0.15
 	frame.Parent = parent
@@ -50,6 +52,7 @@ function Keyboard.new(parent)
 	layout.FillDirection = Enum.FillDirection.Vertical
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
 	layout.Padding = UDim.new(0.01, 0)
 	layout.Parent = frame
 
@@ -62,6 +65,7 @@ function Keyboard.new(parent)
 	display.Font = FONT
 	display.TextScaled = true
 	display.Text = ""
+	display.Visible = showDisplay
 	display.Parent = frame
 	self._display = display
 

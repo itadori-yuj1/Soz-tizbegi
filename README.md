@@ -13,13 +13,14 @@
 - `src/client/Keyboard.lua`: экранная казахская клавиатура
 - `src/shared/KeySoundsConfig.lua`: каталог звуковых паков клавиатуры (ID аудио вставить в заглушки)
 - `src/client/KeySoundPlayer.lua`: пул звуков, смена пака, звуки принятия/ошибки
-- `src/client/GameHUD.lua`: HUD: игроки и жизни, буква, таймер, меню, экран результата
+- `src/client/MatchHud.lua`: HUD партии: игроки и жизни, буква, таймер, поле ввода, анимации, меню, итоги
+- `src/client/TableCamera.lua`: камера за столом (плавный вход и выход)
 - `src/client/GameClient.client.lua`: клиент: меню -> партия с ботом -> результат
 
 ## Протокол (RemoteEvent'ы в ReplicatedStorage.SozRemotes)
 
 - клиент -> сервер: `SubmitWord(text)`, `JoinPractice(level, botCount)`
-- сервер -> клиент: `TableState(payload)`, где `payload.type`:
+- сервер -> клиент: `LeaveMatch()` (кнопка «Шығу»), `TableState(payload)`, где `payload.type`:
   `start`, `turn` (who, letter, deadline, turnTime, round, seats), `word` (by, word, nextLetter),
   `reject` (reason: format | letter | unknown | used), `timeout`, `eliminated`, `end`.
 
