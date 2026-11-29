@@ -1,24 +1,38 @@
--- Профиль игрока: монеты, купленные звуковые паки, выбранный пак. Хранится в DataStore.
--- Всё меняется только на сервере; клиент получает снимок через syncHandler (см. ShopService).
+-- Профиль игрока: монеты, купленные звуковые паки, выбранный пак. Хранится в DataStore
+-- с блокировкой сессии (session locking): профиль «принадлежит» одному серверу за раз.
 --
--- ВАЖНО для тестов в Studio: включи Game Settings -> Security -> "Enable Studio Access to API Services",
--- иначе DataStore недоступен. В этом случае профиль живёт только в памяти и НЕ сохраняется
--- (флаг persist = false), чтобы не затереть реальные данные.
--- Упрощение MVP: нет блокировки сессий. Если игрок одновременно зайдёт на два сервера, данные могут разойтись.
+-- Как работает блокировка:
+--  * при загрузке сервер атомарно (UpdateAsync) пишет в профиль lock = { jobId, time };
+--  * если лок держит другой живой сервер, ждём освобождения до LOAD_WAIT секунд (игрок только что ушёл
+--    с другого сервера, лок снимется при его выходе); не дождались: игрока выкидываем с просьбой зайти позже;
+--  * лок обновляется при каждом автосохранении (AUTOSAVE_SECONDS); лок старше LOCK_TIMEOUT считается
+--    протухшим (сервер упал) и перехватывается: вход не блокируется надолго после сбоя;
+--  * при выходе игрока лок снимается финальным сохранением;
+--  * если при сохранении видим чужой лок (нас перехватили), НЕ перезаписываем данные и выкидываем игрока.
+--
+-- Запросов мало: одно UpdateAsync на игрока раз в AUTOSAVE_SECONDS плюс загрузка/выход.
+--
+-- Студия: включи Game Settings -> Security -> "Enable Studio Access to API Services".
+-- Без этого в Studio профиль живёт в памяти и не сохраняется. На живом сервере при недоступном
+-- DataStore игрок получает кик, а покупки за Robux откладываются (NotProcessedYet), а не теряются.
 
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local KeySoundsConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("KeySoundsConfig"))
 
 local DataService = {}
 
 local STORE_NAME = "SozProfile_v1"
-local AUTOSAVE_SECONDS = 120
+local AUTOSAVE_SECONDS = 90
+local LOCK_TIMEOUT = 240 -- лок без обновления дольше этого = сервер упал, можно перехватить
+local LOAD_WAIT = 15 -- сколько ждём освобождения лока на другом сервере
+local RETRY_DELAY = 3
 
 local store = DataStoreService:GetDataStore(STORE_NAME)
-local profiles = {} -- [Player] = { data = {...}, persist = bool }
+local profiles = {} -- [Player] = { data = {...}, key = string, persist = bool, lost = bool }
 local syncHandler = nil
 
 local function defaultData()
@@ -51,55 +65,129 @@ local function sync(player)
 	end
 end
 
-function DataService.load(player)
-	local entry = { data = defaultData(), persist = true }
-	local ok, result = pcall(function()
-		return store:GetAsync("p_" .. player.UserId)
-	end)
-	if ok then
-		if type(result) == "table" then
-			local d = entry.data
-			d.coins = math.max(0, math.floor(tonumber(result.coins) or 0))
-			if type(result.owned) == "table" then
-				for id, v in result.owned do
-					if v == true and KeySoundsConfig.get(id) then
-						d.owned[id] = true
-					end
-				end
+-- Пытаемся занять профиль. Возвращает: ok (запрос прошёл), claimed (лок наш), existing (прежние данные)
+local function tryClaim(key)
+	local claimed, existing = false, nil
+	local ok, err = pcall(function()
+		store:UpdateAsync(key, function(old)
+			local lock = old and old.lock
+			if lock and lock.jobId ~= game.JobId and os.time() - (lock.time or 0) < LOCK_TIMEOUT then
+				claimed = false
+				return nil -- чужой живой лок: ничего не меняем
 			end
-			if type(result.equipped) == "string" then
-				d.equipped = result.equipped
+			claimed = true
+			existing = old
+			local new = old and table.clone(old) or {}
+			new.lock = { jobId = game.JobId, time = os.time() }
+			return new
+		end)
+	end)
+	return ok, err, claimed, existing
+end
+
+local function applyExisting(data, saved)
+	if type(saved) ~= "table" then
+		return
+	end
+	data.coins = math.max(0, math.floor(tonumber(saved.coins) or 0))
+	if type(saved.owned) == "table" then
+		for id, v in saved.owned do
+			if v == true and KeySoundsConfig.get(id) then
+				data.owned[id] = true
 			end
 		end
-	else
-		entry.persist = false
-		warn("[DataService] не удалось загрузить профиль, работаем без сохранения:", result)
 	end
+	if type(saved.equipped) == "string" then
+		data.equipped = saved.equipped
+	end
+end
+
+function DataService.load(player)
+	local key = "p_" .. player.UserId
+	local deadline = os.clock() + LOAD_WAIT
+	local ok, err, claimed, existing
+
+	repeat
+		ok, err, claimed, existing = tryClaim(key)
+		if not ok or claimed then
+			break
+		end
+		task.wait(RETRY_DELAY) -- лок держит другой сервер: возможно, игрок только что оттуда ушёл
+	until os.clock() > deadline or player.Parent == nil
+
+	if player.Parent == nil then
+		return
+	end
+
+	local entry = { data = defaultData(), key = key, persist = true, lost = false }
+
+	if not ok then
+		if RunService:IsStudio() then
+			entry.persist = false
+			warn("[DataService] DataStore недоступен, в Studio работаем без сохранения:", err)
+		else
+			warn("[DataService] не удалось загрузить профиль:", err)
+			player:Kick("Не удалось загрузить профиль. Зайдите ещё раз через минуту.")
+			return
+		end
+	elseif not claimed then
+		player:Kick("Профиль ещё занят на другом сервере. Зайдите ещё раз через минуту.")
+		return
+	else
+		applyExisting(entry.data, existing)
+	end
+
 	if not entry.data.owned[entry.data.equipped] then
 		entry.data.equipped = KeySoundsConfig.DEFAULT_ID
-	end
-	if player.Parent == nil then
-		return -- игрок успел выйти
 	end
 	profiles[player] = entry
 	sync(player)
 end
 
--- true, если сохранено (или сохранять нечего / нельзя)
-function DataService.save(player)
+-- Сохраняет профиль и продлевает лок. release = true: снять лок (выход игрока).
+-- Возвращает true, если данные в безопасности.
+function DataService.save(player, release)
 	local entry = profiles[player]
-	if not entry or not entry.persist then
+	if not entry then
 		return true
 	end
+	if not entry.persist then
+		return RunService:IsStudio() -- вне Studio без сохранения нельзя подтверждать покупки
+	end
+	if entry.lost then
+		return false
+	end
+
+	local lostLock = false
 	local ok, err = pcall(function()
-		store:UpdateAsync("p_" .. player.UserId, function()
-			return entry.data
+		store:UpdateAsync(entry.key, function(old)
+			local lock = old and old.lock
+			if lock and lock.jobId ~= game.JobId then
+				lostLock = true
+				return nil -- нас перехватили: чужие данные не затираем
+			end
+			lostLock = false
+			local new = table.clone(entry.data)
+			if not release then
+				new.lock = { jobId = game.JobId, time = os.time() }
+			end
+			return new
 		end)
 	end)
+
+	if lostLock then
+		entry.lost = true
+		warn("[DataService] профиль перехвачен другим сервером:", player.Name)
+		if player.Parent then
+			player:Kick("Сессия профиля потеряна. Зайдите ещё раз.")
+		end
+		return false
+	end
 	if not ok then
 		warn("[DataService] ошибка сохранения:", err)
+		return false
 	end
-	return ok
+	return true
 end
 
 function DataService.owns(player, packId)
@@ -157,21 +245,32 @@ function DataService.init()
 	end
 
 	Players.PlayerRemoving:Connect(function(player)
-		DataService.save(player)
+		DataService.save(player, true) -- финальное сохранение и снятие лока
 		profiles[player] = nil
 	end)
 
+	-- Завершение сервера: сохраняем всех параллельно, но не дольше ~25 с (лимит BindToClose 30 с)
 	game:BindToClose(function()
+		local pending = 0
 		for player in profiles do
-			DataService.save(player)
+			pending += 1
+			task.spawn(function()
+				DataService.save(player, true)
+				pending -= 1
+			end)
+		end
+		local started = os.clock()
+		while pending > 0 and os.clock() - started < 25 do
+			task.wait(0.1)
 		end
 	end)
 
+	-- Автосохранение + продление лока (одно UpdateAsync на игрока раз в AUTOSAVE_SECONDS)
 	task.spawn(function()
 		while true do
 			task.wait(AUTOSAVE_SECONDS)
 			for player in profiles do
-				DataService.save(player)
+				task.spawn(DataService.save, player, false)
 			end
 		end
 	end)
