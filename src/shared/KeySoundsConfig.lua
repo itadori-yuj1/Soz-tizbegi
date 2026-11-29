@@ -1,0 +1,86 @@
+--!strict
+-- Каталог звуковых паков клавиатуры (механические свитчи).
+-- ЗАГЛУШКИ: пустая строка "" = звука нет, ничего не ломается. Подставь свои ID: "rbxassetid://123456".
+-- Важно: используй только аудио, которое доступно твоей игре (свои загрузки или явно открытые).
+--
+-- Accept/Reject/Tick необязательные: если пусты, Accept берёт SubmitSoundId,
+-- Reject берёт BackspaceSoundId, Tick молчит.
+
+export type Pack = {
+	Id: string,
+	Name: string, -- для магазина и инвентаря
+	Price: number, -- в монетах; 0 = бесплатный базовый
+	KeySoundId: string, -- обычные буквы
+	BackspaceSoundId: string, -- «Өшіру»: более глухой/низкий звук стабилизатора
+	SubmitSoundId: string, -- «Жіберу»
+	AcceptSoundId: string, -- слово принято (необязательно)
+	RejectSoundId: string, -- слово отклонено (необязательно)
+	TickSoundId: string, -- тик-так последних секунд (необязательно)
+	PitchRange: { number }, -- {мин, макс} PlaybackSpeed для естественной вариации
+}
+
+local KeySoundsConfig = {}
+
+KeySoundsConfig.DEFAULT_ID = "default_red"
+
+KeySoundsConfig.Packs = {
+	{
+		Id = "default_red",
+		Name = "Қызыл свитч (Red)",
+		Price = 0,
+		KeySoundId = "", -- TODO: плавный линейный клик
+		BackspaceSoundId = "", -- TODO
+		SubmitSoundId = "", -- TODO
+		AcceptSoundId = "",
+		RejectSoundId = "",
+		TickSoundId = "",
+		PitchRange = { 0.94, 1.06 },
+	},
+	{
+		Id = "blue_clicky",
+		Name = "Көк свитч (Clicky)",
+		Price = 150,
+		KeySoundId = "", -- TODO: громкий щелчок
+		BackspaceSoundId = "", -- TODO
+		SubmitSoundId = "", -- TODO
+		AcceptSoundId = "",
+		RejectSoundId = "",
+		TickSoundId = "",
+		PitchRange = { 0.95, 1.08 },
+	},
+	{
+		Id = "thocky_cream",
+		Name = "Кілегей (Thocky)",
+		Price = 300,
+		KeySoundId = "", -- TODO: глубокий «тхок»
+		BackspaceSoundId = "", -- TODO
+		SubmitSoundId = "", -- TODO
+		AcceptSoundId = "",
+		RejectSoundId = "",
+		TickSoundId = "",
+		PitchRange = { 0.92, 1.04 },
+	},
+	{
+		Id = "typewriter",
+		Name = "Жазу машинкасы",
+		Price = 250,
+		KeySoundId = "", -- TODO: удар печатной машинки
+		BackspaceSoundId = "", -- TODO
+		SubmitSoundId = "", -- TODO (звонок каретки)
+		AcceptSoundId = "",
+		RejectSoundId = "",
+		TickSoundId = "",
+		PitchRange = { 0.96, 1.05 },
+	},
+} :: { Pack }
+
+local byId: { [string]: Pack } = {}
+for _, pack in KeySoundsConfig.Packs do
+	byId[pack.Id] = pack
+end
+
+function KeySoundsConfig.get(id: string): Pack?
+	return byId[id]
+end
+
+return KeySoundsConfig

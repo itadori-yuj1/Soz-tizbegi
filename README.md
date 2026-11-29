@@ -11,7 +11,8 @@
 - `src/server/Main.server.lua`: Remotes, режим тренировки
 - `src/data/Words.lua`: словарь (893 слова, из вашего файла)
 - `src/client/Keyboard.lua`: экранная казахская клавиатура
-- `src/client/Sfx.lua`: звуки (ID вставить в таблицу IDS)
+- `src/shared/KeySoundsConfig.lua`: каталог звуковых паков клавиатуры (ID аудио вставить в заглушки)
+- `src/client/KeySoundPlayer.lua`: пул звуков, смена пака, звуки принятия/ошибки
 - `src/client/GameHUD.lua`: HUD: игроки и жизни, буква, таймер, меню, экран результата
 - `src/client/GameClient.client.lua`: клиент: меню -> партия с ботом -> результат
 
