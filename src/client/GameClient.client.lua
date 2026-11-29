@@ -1,5 +1,5 @@
--- Клиент: лобби (столы) -> партия -> результат. Плюс «Жаттығу» (партия с ботом).
--- Связывает RemoteEvent'ы с MatchHud, клавиатурой, звуками и камерой.
+-- Клиент: лобби (столы, магазин) -> партия -> результат. Плюс «Жаттығу» (партия с ботом).
+-- Связывает RemoteEvent'ы с MatchHud, клавиатурой, звуками, камерой и магазином.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,6 +8,7 @@ local Keyboard = require(script.Parent.Keyboard)
 local MatchHud = require(script.Parent.MatchHud)
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
 local TableCamera = require(script.Parent.TableCamera)
+local ShopUi = require(script.Parent.ShopUi)
 
 local player = Players.LocalPlayer
 local remotes = ReplicatedStorage:WaitForChild("SozRemotes")
@@ -15,6 +16,10 @@ local tableState = remotes:WaitForChild("TableState")
 local submitWord = remotes:WaitForChild("SubmitWord")
 local joinPractice = remotes:WaitForChild("JoinPractice")
 local leaveMatch = remotes:WaitForChild("LeaveMatch")
+local profileUpdate = remotes:WaitForChild("ProfileUpdate")
+local requestProfile = remotes:WaitForChild("RequestProfile")
+local buyPack = remotes:WaitForChild("BuyPack")
+local equipPack = remotes:WaitForChild("EquipPack")
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "SozTizbegi"
@@ -40,23 +45,69 @@ local REJECT_TEXT = {
 local mode = nil
 local lastLevel = "easy"
 local inGame = false
-local practiceButton
+local practiceButton, shopButton, coinsLabel
 
-local function refreshPracticeButton()
-	practiceButton.Visible = (mode == nil) and not inGame
+local function refreshLobbyUi()
+	local inLobby = (mode == nil) and not inGame
+	practiceButton.Visible = inLobby
+	shopButton.Visible = inLobby
+	coinsLabel.Visible = inLobby
 end
 
-practiceButton = Instance.new("TextButton")
-practiceButton.AnchorPoint = Vector2.new(1, 0)
-practiceButton.Position = UDim2.fromScale(0.98, 0.02)
-practiceButton.Size = UDim2.fromScale(0.18, 0.09)
-practiceButton.BackgroundColor3 = Color3.fromRGB(50, 110, 200)
-practiceButton.TextColor3 = Color3.new(1, 1, 1)
-practiceButton.Font = Enum.Font.Arimo
-practiceButton.TextScaled = true
-practiceButton.Text = "Жаттығу"
-practiceButton.Parent = gui
-Instance.new("UICorner").Parent = practiceButton
+local function lobbyButton(text, xScale, color)
+	local b = Instance.new("TextButton")
+	b.AnchorPoint = Vector2.new(1, 0)
+	b.Position = UDim2.fromScale(xScale, 0.02)
+	b.Size = UDim2.fromScale(0.18, 0.09)
+	b.BackgroundColor3 = color
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.Font = Enum.Font.Arimo
+	b.TextScaled = true
+	b.Text = text
+	b.Parent = gui
+	Instance.new("UICorner").Parent = b
+	return b
+end
+
+practiceButton = lobbyButton("Жаттығу", 0.98, Color3.fromRGB(50, 110, 200))
+shopButton = lobbyButton("Дүкен", 0.79, Color3.fromRGB(200, 150, 40))
+
+coinsLabel = Instance.new("TextLabel")
+coinsLabel.Position = UDim2.fromScale(0.02, 0.02)
+coinsLabel.Size = UDim2.fromScale(0.26, 0.07)
+coinsLabel.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+coinsLabel.BackgroundTransparency = 0.25
+coinsLabel.TextColor3 = Color3.fromRGB(255, 200, 60)
+coinsLabel.Font = Enum.Font.Arimo
+coinsLabel.TextScaled = true
+coinsLabel.Text = "Монета: 0"
+coinsLabel.Parent = gui
+Instance.new("UICorner").Parent = coinsLabel
+
+-- Магазин: клиент только просит, сервер решает
+local shop = ShopUi.new(gui, {
+	buyCoins = function(id)
+		buyPack:FireServer(id, "coins")
+	end,
+	buyRobux = function(id)
+		buyPack:FireServer(id, "robux")
+	end,
+	equip = function(id)
+		equipPack:FireServer(id)
+	end,
+	preview = function(id)
+		KeySoundPlayer.Preview(id)
+	end,
+})
+shopButton.Activated:Connect(function()
+	shop:open()
+end)
+
+profileUpdate.OnClientEvent:Connect(function(profile)
+	shop:setProfile(profile)
+	KeySoundPlayer.SetPack(profile.equipped)
+	coinsLabel.Text = ("Монета: %d"):format(profile.coins)
+end)
 
 local function backToLobby()
 	mode = nil
@@ -66,7 +117,7 @@ local function backToLobby()
 	hud:hideHUD()
 	hud:setBanner(nil)
 	keyboard.frame.Visible = false
-	refreshPracticeButton()
+	refreshLobbyUi()
 end
 
 local function startPractice(level)
@@ -76,7 +127,7 @@ local function startPractice(level)
 	hud:setBanner(nil)
 	keyboard:clear()
 	keyboard:setEnabled(false)
-	refreshPracticeButton()
+	refreshLobbyUi()
 	joinPractice:FireServer(level, 1)
 end
 
@@ -102,7 +153,8 @@ tableState.OnClientEvent:Connect(function(p)
 	if p.type == "lobby" then
 		if not inGame then
 			mode = "table"
-			refreshPracticeButton()
+			shop:close()
+			refreshLobbyUi()
 			if p.countdown then
 				hud:setBanner(("Ойын %d с кейін басталады (%d/%d)"):format(p.countdown, p.seated, p.capacity))
 			else
@@ -115,12 +167,13 @@ tableState.OnClientEvent:Connect(function(p)
 		end
 	elseif p.type == "start" then
 		inGame = true
+		shop:close()
 		hud:hideOverlay()
 		hud:setBanner(nil)
 		keyboard:clear()
 		keyboard:setEnabled(false)
 		keyboard.frame.Visible = true
-		refreshPracticeButton()
+		refreshLobbyUi()
 		hud:onStart(p.startWord, p.seats)
 		if p.center then
 			TableCamera.focus(p.center)
@@ -159,8 +212,9 @@ tableState.OnClientEvent:Connect(function(p)
 			info.nextIn = p.nextIn -- за столом следующая партия стартует сама
 		end
 		hud:showEnd(info)
-		refreshPracticeButton()
+		refreshLobbyUi()
 	end
 end)
 
-refreshPracticeButton()
+refreshLobbyUi()
+requestProfile:FireServer() -- получить монеты и выбранный пак

@@ -10,6 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local TableGame = require(script.Parent.TableGame)
+local DataService = require(script.Parent.DataService)
 
 local TableService = {}
 TableService.__index = TableService
@@ -272,6 +273,15 @@ function TableService:_startGame(tbl)
 	end
 
 	game.center = tbl.center
+	game.rewardFn = function(seat, isWinner)
+		-- seat.player пуст, если игрок вышел из партии досрочно: награды нет
+		if not seat.player then
+			return { coins = 0 }
+		end
+		local coins = isWinner and Config.COINS_WIN or Config.COINS_PLAY
+		DataService.grantCoins(seat.player, coins)
+		return { coins = coins }
+	end
 	game.nextIn = Config.POST_GAME_DELAY
 	game.onWord = function(word)
 		self:_updateSign(tbl, nil, word)

@@ -8,12 +8,15 @@
 - `src/server/BotAI.lua`: уровни бота (задержка + шанс не успеть)
 - `src/server/TableGame.lua`: партия: ходы, таймер, жизни, победа
 - `src/server/TableService.lua`: лобби: генерирует столы со стульями, отсчёт и запуск партии
+- `src/server/DataService.lua`: профиль (монеты, купленные паки, выбранный пак) в DataStore
+- `src/server/ShopService.lua`: покупка пака за монеты / Robux (Developer Products), выбор пака
 - `src/server/Main.server.lua`: Remotes, режим тренировки
 - `src/data/Words.lua`: словарь (893 слова, из вашего файла)
 - `src/client/Keyboard.lua`: экранная казахская клавиатура
 - `src/shared/KeySoundsConfig.lua`: каталог звуковых паков клавиатуры (ID аудио вставить в заглушки)
 - `src/client/KeySoundPlayer.lua`: пул звуков, смена пака, звуки принятия/ошибки
 - `src/client/MatchHud.lua`: HUD партии: игроки и жизни, буква, таймер, поле ввода, анимации, меню, итоги
+- `src/client/ShopUi.lua`: магазин звуковых паков (прослушать / купить / выбрать)
 - `src/client/TableCamera.lua`: камера за столом (плавный вход и выход)
 - `src/client/GameClient.client.lua`: клиент: меню -> партия с ботом -> результат
 
@@ -35,6 +38,13 @@
 - Слова на экране берутся только из твоего словаря, поэтому чистка словаря от мата это и есть модерация.
 - Код не запускался в Studio. Первый прогон на ноутбуке: подставить в `JoinPractice` разные уровни,
   проверить таймаут, `ң` на конце (таң, аң, тың) и выход игрока посреди хода.
+
+## Настройка магазина
+
+- Для сохранения в Studio: Game Settings -> Security -> «Enable Studio Access to API Services». Без этого профиль живёт только в памяти.
+- Покупка за Robux: создай Developer Product на каждый платный пак (Creator Hub -> Monetization) и впиши ID в `ProductId` в `KeySoundsConfig.lua`. `0` = за Robux не продаётся.
+- Награды: `COINS_WIN` / `COINS_PLAY` в `Config.lua`. За тренировку с ботом монеты не даются.
+- Известное упрощение: нет блокировки сессий DataStore.
 
 ## Дальше
 

@@ -6,6 +6,7 @@
 -- При смене пака старые Sound уничтожаются: утечек нет.
 
 local ContentProvider = game:GetService("ContentProvider")
+local Debris = game:GetService("Debris")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 
@@ -116,6 +117,35 @@ function KeySoundPlayer.SetPack(packId: string)
 		pcall(function()
 			ContentProvider:PreloadAsync(folder:GetChildren())
 		end)
+	end)
+end
+
+-- Короткое прослушивание пака в магазине (не меняет активный пак)
+function KeySoundPlayer.Preview(packId: string)
+	local pack = KeySoundsConfig.get(packId)
+	if not pack or not enabled then
+		return
+	end
+	local lo, hi = pack.PitchRange[1], pack.PitchRange[2]
+	local seq: { { string | number } } = {}
+	for _ = 1, 5 do
+		table.insert(seq, { pack.KeySoundId, rng:NextNumber(lo, hi) })
+	end
+	table.insert(seq, { pack.BackspaceSoundId ~= "" and pack.BackspaceSoundId or pack.KeySoundId, pack.BackspaceSoundId ~= "" and 1 or 0.75 })
+	table.insert(seq, { pack.SubmitSoundId ~= "" and pack.SubmitSoundId or pack.KeySoundId, pack.SubmitSoundId ~= "" and 1 or 1.25 })
+	task.spawn(function()
+		for _, item in seq do
+			local id, speed = item[1] :: string, item[2] :: number
+			if id ~= "" then
+				local s = Instance.new("Sound")
+				s.SoundId = id
+				s.PlaybackSpeed = speed
+				s.Parent = folder
+				s:Play()
+				Debris:AddItem(s, 3)
+			end
+			task.wait(0.14)
+		end
 	end)
 end
 

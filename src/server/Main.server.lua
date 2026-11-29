@@ -8,6 +8,8 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Co
 local Dictionary = require(script.Parent.Dictionary)
 local TableGame = require(script.Parent.TableGame)
 local TableService = require(script.Parent.TableService)
+local DataService = require(script.Parent.DataService)
+local ShopService = require(script.Parent.ShopService)
 local Bot = require(script.Parent.BotAI)
 
 -- Remotes
@@ -26,6 +28,10 @@ local tableState = makeRemote("TableState") -- сервер -> клиент
 local submitWord = makeRemote("SubmitWord") -- клиент -> сервер
 local joinPractice = makeRemote("JoinPractice") -- клиент -> сервер
 local leaveMatch = makeRemote("LeaveMatch") -- клиент -> сервер («Шығу»)
+local profileUpdate = makeRemote("ProfileUpdate") -- сервер -> клиент (монеты, паки)
+local requestProfile = makeRemote("RequestProfile") -- клиент -> сервер
+local buyPack = makeRemote("BuyPack") -- клиент -> сервер (packId, "coins"|"robux")
+local equipPack = makeRemote("EquipPack") -- клиент -> сервер (packId)
 
 -- Словарь
 local dict = Dictionary.new(ServerStorage:WaitForChild("WordData"))
@@ -34,6 +40,15 @@ print(("[Сөз Тізбегі] слов в словаре: %d"):format(dict.tot
 -- Партии
 local gameOf = {} -- [Player] = TableGame (и тренировочные, и за столами)
 local tables = TableService.new(dict, tableState, gameOf)
+
+-- Профиль и магазин (обработчик синхронизации ставим до загрузки профилей)
+ShopService.init({
+	profileUpdate = profileUpdate,
+	requestProfile = requestProfile,
+	buyPack = buyPack,
+	equipPack = equipPack,
+})
+DataService.init()
 
 -- Простейший лимит: не больше 6 отправок слова в секунду
 local submitLog = {}

@@ -10,6 +10,7 @@ export type Pack = {
 	Id: string,
 	Name: string, -- для магазина и инвентаря
 	Price: number, -- в монетах; 0 = бесплатный базовый
+	ProductId: number, -- Developer Product для покупки за Robux; 0 = за Robux не продаётся
 	KeySoundId: string, -- обычные буквы
 	BackspaceSoundId: string, -- «Өшіру»: более глухой/низкий звук стабилизатора
 	SubmitSoundId: string, -- «Жіберу»
@@ -28,6 +29,7 @@ KeySoundsConfig.Packs = {
 		Id = "default_red",
 		Name = "Қызыл свитч (Red)",
 		Price = 0,
+		ProductId = 0, -- TODO: ID Developer Product (создать на create.roblox.com)
 		KeySoundId = "rbxassetid://112590128208807", -- Creator Store: «Keyboard clicking noise»
 		BackspaceSoundId = "", -- TODO
 		SubmitSoundId = "", -- TODO
@@ -40,6 +42,7 @@ KeySoundsConfig.Packs = {
 		Id = "blue_clicky",
 		Name = "Көк свитч (Clicky)",
 		Price = 150,
+		ProductId = 0, -- TODO: ID Developer Product (создать на create.roblox.com)
 		KeySoundId = "", -- TODO: громкий щелчок
 		BackspaceSoundId = "", -- TODO
 		SubmitSoundId = "", -- TODO
@@ -52,6 +55,7 @@ KeySoundsConfig.Packs = {
 		Id = "thocky_cream",
 		Name = "Кілегей (Thocky)",
 		Price = 300,
+		ProductId = 0, -- TODO: ID Developer Product (создать на create.roblox.com)
 		KeySoundId = "", -- TODO: глубокий «тхок»
 		BackspaceSoundId = "", -- TODO
 		SubmitSoundId = "", -- TODO
@@ -64,6 +68,7 @@ KeySoundsConfig.Packs = {
 		Id = "typewriter",
 		Name = "Жазу машинкасы",
 		Price = 250,
+		ProductId = 0, -- TODO: ID Developer Product (создать на create.roblox.com)
 		KeySoundId = "", -- TODO: удар печатной машинки
 		BackspaceSoundId = "", -- TODO
 		SubmitSoundId = "", -- TODO (звонок каретки)

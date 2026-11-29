@@ -31,6 +31,7 @@ function TableGame.new(dict, seats, tableStateRemote)
 		exhausted = false,
 		onEnd = nil,
 		onWord = nil,
+		rewardFn = nil, -- function(seat, isWinner) -> { coins = n }, задаёт TableService
 		center = nil, -- центр стола (для камеры клиента), задаёт TableService
 		nextIn = nil, -- через сколько секунд следующая партия за столом (для экрана итогов)
 		letterFrom = nil, -- буква, с которой сработало правило отката (иначе nil)
@@ -306,14 +307,19 @@ function TableGame:_finish()
 		end
 	end
 	self.running = false
-	-- reward: заглушка под монеты/очки
-	self:_broadcast({
-		type = "end",
-		winner = winner and winner.name or nil,
-		words = #self.chain,
-		nextIn = self.nextIn,
-		reward = { coins = 0 },
-	})
+	-- Итог у каждого игрока свой: награда зависит от того, победил ли он
+	for _, seat in self.seats do
+		if seat.player then
+			local reward = self.rewardFn and self.rewardFn(seat, seat == winner) or { coins = 0 }
+			self.remote:FireClient(seat.player, {
+				type = "end",
+				winner = winner and winner.name or nil,
+				words = #self.chain,
+				nextIn = self.nextIn,
+				reward = reward,
+			})
+		end
+	end
 	if self.onEnd then
 		self.onEnd(self, winner)
 	end
