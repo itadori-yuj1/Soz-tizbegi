@@ -11,7 +11,7 @@
 - `src/server/DataService.lua`: профиль (монеты, купленные паки, выбранный пак) в DataStore
 - `src/server/ShopService.lua`: покупка пака за монеты / Robux (Developer Products), выбор пака
 - `src/server/Main.server.lua`: Remotes, режим тренировки
-- `src/data/Words.lua`: словарь (893 слова, из вашего файла)
+- `src/data/Words.lua`: словарь (1159 слов, объединены из двух ваших файлов)
 - `src/client/Keyboard.lua`: экранная казахская клавиатура
 - `src/shared/KeySoundsConfig.lua`: каталог звуковых паков клавиатуры (ID аудио вставить в заглушки)
 - `src/client/KeySoundPlayer.lua`: пул звуков, смена пака, звуки принятия/ошибки
