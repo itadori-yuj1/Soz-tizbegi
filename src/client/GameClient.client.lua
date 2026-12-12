@@ -3,6 +3,8 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GuiService = game:GetService("GuiService")
+local TextChatService = game:GetService("TextChatService")
 
 local Keyboard = require(script.Parent.Keyboard)
 local MatchHud = require(script.Parent.MatchHud)
@@ -27,6 +29,35 @@ gui.Name = "SozTizbegi"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = false -- интерфейс начинается под топбаром Roblox
 gui.Parent = player:WaitForChild("PlayerGui")
+
+-- Игра свёрстана под портрет: без этого телефон повернёт экран и раскладка развалится.
+-- То же стоит выставить в Studio: StarterGui -> ScreenOrientation = Portrait.
+player.PlayerGui.ScreenOrientation = Enum.ScreenOrientation.Portrait
+
+-- Окружение матча: на время партии убираем сенсорные кнопки Roblox (прыжок лежит под клавиатурой),
+-- запрещаем прыжок (встать со стула = выйти из матча) и прячем окно чата (перекрывает строку хода).
+-- Сервер тоже ставит JumpPower = 0, это вторая линия защиты.
+local function setMatchChrome(inMatch)
+	pcall(function()
+		GuiService.TouchControlsEnabled = not inMatch
+	end)
+	pcall(function()
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, not inMatch)
+		end
+	end)
+	pcall(function()
+		local window = TextChatService:FindFirstChildOfClass("ChatWindowConfiguration")
+		local bar = TextChatService:FindFirstChildOfClass("ChatInputBarConfiguration")
+		if window then
+			window.Enabled = not inMatch
+		end
+		if bar then
+			bar.Enabled = not inMatch
+		end
+	end)
+end
 
 local hud = MatchHud.new(gui)
 local keyboard = Keyboard.new(gui, { showDisplay = false }) -- ввод показывает MatchHud
@@ -126,6 +157,7 @@ end)
 local function backToLobby()
 	mode = nil
 	inGame = false
+	setMatchChrome(false)
 	TableCamera.release()
 	hud:hideOverlay()
 	hud:hideHUD()
@@ -168,6 +200,7 @@ end)
 -- Общая подготовка экрана к партии (и по событию start, и по снимку state)
 local function enterMatch(center)
 	inGame = true
+	setMatchChrome(true)
 	shop:close()
 	hud:hideOverlay()
 	hud:setBanner(nil)
@@ -241,10 +274,21 @@ tableState.OnClientEvent:Connect(function(p)
 		keyboard:setEnabled(p.open and p.whoId == player.UserId)
 	elseif p.type == "turn" then
 		currentTurnId = p.turnId
+		keyboard:clear() -- новый ход: никаких букв от прошлого хода
 		hud:onTurn(p)
 		keyboard:setEnabled(p.whoId == player.UserId)
+	elseif p.type == "notice" then
+		hud:setBanner(p.text)
+		task.delay(2.5, function()
+			if not inGame then
+				hud:setBanner(nil)
+			end
+		end)
 	elseif p.type == "word" then
 		keyboard:setEnabled(false) -- ход закрыт, следующий откроет событие turn
+		if p.byId == player.UserId then
+			keyboard:resolve(true)
+		end
 		local mine = p.byId == player.UserId -- по UserId: DisplayName не уникален, у бота byId = nil
 		hud:onWord(p.by, p.word, mine)
 		if mine then
@@ -254,6 +298,7 @@ tableState.OnClientEvent:Connect(function(p)
 		if p.turnId ~= currentTurnId then
 			return -- ответ на слово прошлого хода
 		end
+		keyboard:resolve(false) -- слово остаётся в поле для правки
 		KeySoundPlayer.PlayWordRejected()
 		hud:onReject(REJECT_TEXT[p.reason] or "Қате")
 	elseif p.type == "timeout" then
@@ -265,12 +310,15 @@ tableState.OnClientEvent:Connect(function(p)
 		inGame = false
 		currentTurnId = nil
 		lastSeq = nil
+		setMatchChrome(false)
+		keyboard:clear()
 		keyboard:setEnabled(false)
 		keyboard.frame.Visible = false
 		local info = {
 			won = p.winnerId ~= nil and p.winnerId == player.UserId,
 			winner = p.winner,
 			reward = p.reward,
+			note = p.aborted and "ойын тоқтатылды" or (p.short and "ойын есептелмеді" or nil),
 		}
 		if mode == "practice" then
 			info.buttons = {

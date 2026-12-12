@@ -29,7 +29,8 @@ local COLOR_SEND = Color3.fromRGB(50, 110, 200)
 
 -- opts.showDisplay = false: не рисовать своё поле ввода (его показывает MatchHud)
 function Keyboard.new(parent, opts)
-	local self = setmetatable({ _text = "", _enabled = true, _buttons = {} }, Keyboard)
+	-- _pending: слово отправлено, ждём ответа сервера; повторная отправка и правка заблокированы
+	local self = setmetatable({ _text = "", _enabled = true, _buttons = {}, _pending = false, _pendingToken = 0 }, Keyboard)
 	local showDisplay = not (opts and opts.showDisplay == false)
 
 	local changed = Instance.new("BindableEvent")
@@ -136,7 +137,7 @@ function Keyboard:_refresh()
 end
 
 function Keyboard:_append(letter)
-	if utf8.len(self._text) >= MAX_LEN then
+	if self._pending or utf8.len(self._text) >= MAX_LEN then
 		return
 	end
 	self._text ..= letter
@@ -144,6 +145,9 @@ function Keyboard:_append(letter)
 end
 
 function Keyboard:_backspace()
+	if self._pending then
+		return
+	end
 	local pos = utf8.offset(self._text, -1)
 	if pos then
 		self._text = self._text:sub(1, pos - 1)
@@ -151,14 +155,34 @@ function Keyboard:_backspace()
 	end
 end
 
+-- Сервер может молча отбросить отправку (лимит частоты, ход уже закрыт),
+-- поэтому ожидание ответа снимается само через PENDING_TIMEOUT.
+local PENDING_TIMEOUT = 1.5
+
 function Keyboard:_submit()
-	if #self._text == 0 then
+	if self._pending or #self._text == 0 then
 		return
 	end
-	local text = self._text
-	self._text = ""
-	self:_refresh()
-	self._submittedEvent:Fire(text)
+	-- Текст НЕ стираем: при отказе игрок правит слово, а не набирает заново
+	self._pending = true
+	self._pendingToken += 1
+	local token = self._pendingToken
+	task.delay(PENDING_TIMEOUT, function()
+		if self._pendingToken == token then
+			self._pending = false
+		end
+	end)
+	self._submittedEvent:Fire(self._text)
+end
+
+-- Ответ сервера на отправку: accepted = true — слово принято (поле очищается),
+-- false — отказ (текст остаётся для правки)
+function Keyboard:resolve(accepted)
+	self._pending = false
+	self._pendingToken += 1
+	if accepted then
+		self:clear()
+	end
 end
 
 function Keyboard:getText()
@@ -166,6 +190,8 @@ function Keyboard:getText()
 end
 
 function Keyboard:clear()
+	self._pending = false
+	self._pendingToken += 1
 	self._text = ""
 	self:_refresh()
 end

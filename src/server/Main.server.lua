@@ -80,13 +80,17 @@ requestState.OnServerEvent:Connect(function(player)
 	end
 	stateRequestAt[player] = now
 	local g = gameOf[player]
-	if g and g.running then
+	if g and g.running and g:hasPlayer(player) then
 		tableState:FireClient(player, g:stateFor(player))
 	end
 end)
 
 joinPractice.OnServerEvent:Connect(function(player, level, botCount)
 	if gameOf[player] or tables:isSeated(player) then
+		return
+	end
+	if not DataService.isLoaded(player) then
+		tableState:FireClient(player, { type = "notice", text = "Профиль жүктелуде, сәл күтіңіз" })
 		return
 	end
 	if type(level) ~= "string" or not Bot.LEVELS[level] then
@@ -103,12 +107,15 @@ joinPractice.OnServerEvent:Connect(function(player, level, botCount)
 
 	local g = TableGame.new(dict, seats, tableState)
 	g.onEnd = function(game_)
+		-- чистим только свою партию: игрок мог уже выйти и начать новую
 		for _, seat in game_.seats do
-			if seat.player then
+			if seat.player and gameOf[seat.player] == game_ then
 				gameOf[seat.player] = nil
 			end
 		end
-		gameOf[player] = nil
+		if gameOf[player] == game_ then
+			gameOf[player] = nil
+		end
 	end
 	gameOf[player] = g
 	task.spawn(g.runSafe, g)
@@ -118,6 +125,7 @@ leaveMatch.OnServerEvent:Connect(function(player)
 	local g = gameOf[player]
 	if g then
 		g:removePlayer(player)
+		gameOf[player] = nil -- сразу: новая тренировка не ждёт конца старой партии
 	end
 	if tables:isSeated(player) then
 		tables:unseat(player)

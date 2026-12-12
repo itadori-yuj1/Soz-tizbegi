@@ -18,6 +18,10 @@ local Bot = require(script.Parent.BotAI)
 local TableGame = {}
 TableGame.__index = TableGame
 
+-- Номер хода уникален на весь сервер, а не на партию: пакет, задержавшийся из прошлой
+-- партии, не совпадёт с номером хода новой.
+local turnCounter = 0
+
 function TableGame.new(dict, seats, tableStateRemote)
 	local self = setmetatable({
 		dict = dict,
@@ -31,9 +35,10 @@ function TableGame.new(dict, seats, tableStateRemote)
 		current = nil,
 		deadline = 0,
 		turnResult = nil, -- nil (идёт приём) | "word" | "timeout" | "left"
-		turnToken = 0, -- он же turnId для клиента
+		turnToken = 0, -- он же turnId для клиента (из общего turnCounter)
 		turnStart = 0,
 		turnsPlayed = 0, -- ходов, закончившихся словом или тайм-аутом
+		acceptedWords = 0, -- принятых слов игроков и ботов (без стартового)
 		seq = 0,
 		running = false,
 		exhausted = false,
@@ -48,6 +53,7 @@ function TableGame.new(dict, seats, tableStateRemote)
 
 	for i, seat in seats do
 		seat.index = i
+		seat.accepted = 0
 	end
 
 	-- Буква играбельна, если на неё достаточно слов в словаре и остались неиспользованные
@@ -203,6 +209,8 @@ end
 -- answerTime: секунды от начала хода (по серверу); у бота nil
 function TableGame:_accept(seat, word, answerTime)
 	self.turnResult = "word"
+	seat.accepted += 1
+	self.acceptedWords += 1
 	self:_checkSpeed(seat, word, answerTime)
 	self.used[word] = true
 	self.chain[#self.chain + 1] = word
@@ -257,6 +265,15 @@ function TableGame:submit(player, turnId, raw)
 		return self:_reject(player, reason)
 	end
 	self:_accept(seat, word, now - self.turnStart)
+end
+
+function TableGame:hasPlayer(player)
+	for _, seat in self.seats do
+		if seat.player == player then
+			return true
+		end
+	end
+	return false
 end
 
 -- Полный снимок для клиента, который потерял состояние (пересоздал HUD, пропустил событие).
@@ -325,7 +342,8 @@ function TableGame:_playTurn(seat)
 	local turnTime = self:_turnTime()
 	self.current = seat
 	self.turnResult = nil
-	self.turnToken += 1
+	turnCounter += 1
+	self.turnToken = turnCounter
 	local token = self.turnToken
 	seat.turnRejects = 0
 	self.turnStart = workspace:GetServerTimeNow()
@@ -412,9 +430,16 @@ function TableGame:_finish()
 		end
 	end
 	self.running = false
-	-- Короткая партия (кто-то вышел в самом начале): результат не засчитывается,
-	-- чтобы нельзя было фармить победы договорными выходами.
-	local info = { short = self.turnsPlayed < Config.MIN_TURNS_FOR_RESULT, turns = self.turnsPlayed }
+	-- Партия не засчитывается (short), если принято мало слов или кто-то из проигравших
+	-- не принял ни одного: так не фармят победы выходом в начале или тайм-аутами второго аккаунта.
+	-- Ушедшие тоже проверяются: их seat.accepted сохраняется.
+	local short = self.acceptedWords < Config.MIN_WORDS_FOR_RESULT
+	for _, seat in self.seats do
+		if seat ~= winner and seat.accepted == 0 then
+			short = true
+		end
+	end
+	local info = { short = short, turns = self.turnsPlayed, words = self.acceptedWords }
 	local seq = self:_nextSeq()
 	-- Итог у каждого игрока свой: награда зависит от того, победил ли он
 	for _, seat in self.seats do

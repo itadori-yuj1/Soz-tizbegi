@@ -28,7 +28,7 @@ local DataService = {}
 local STORE_NAME = "SozProfile_v1"
 local AUTOSAVE_SECONDS = 90
 local LOCK_TIMEOUT = 240 -- лок без обновления дольше этого = сервер упал, можно перехватить
-local LOAD_WAIT = 15 -- сколько ждём освобождения лока на другом сервере
+local LOAD_WAIT = 25 -- сколько ждём освобождения лока на другом сервере (больше SAVE_WAIT_RELEASE + запись)
 local RETRY_DELAY = 3
 
 local store = DataStoreService:GetDataStore(STORE_NAME)
@@ -152,13 +152,15 @@ end
 --  * DataService.autosave пропускает такт, если сохранение уже идёт: потоки не копятся при тормозах DataStore;
 --  * финальное (release) выполняется ровно один раз, даже если его вызвали и PlayerRemoving, и BindToClose;
 --    второй вызов ждёт результат первого.
-local SAVE_WAIT = 20 -- сколько ждём текущее сохранение, дольше: считаем неудачей
+local SAVE_WAIT = 20 -- сколько обычное сохранение (покупка) ждёт текущее, дольше: считаем неудачей
+-- Финальное ждёт меньше: пока оно не закончится, другой сервер ждёт лок (LOAD_WAIT)
+local SAVE_WAIT_RELEASE = 8
 
 local writeProfile -- объявлено ниже
 
-local function waitUntil(cond)
+local function waitUntil(cond, limit)
 	local started = os.clock()
-	while not cond() and os.clock() - started < SAVE_WAIT do
+	while not cond() and os.clock() - started < (limit or SAVE_WAIT) do
 		task.wait(0.1)
 	end
 	return cond()
@@ -186,7 +188,7 @@ function DataService.save(player, release)
 	end
 	if not waitUntil(function()
 		return not entry.saving
-	end) then
+	end, release and SAVE_WAIT_RELEASE or SAVE_WAIT) then
 		-- предыдущее сохранение зависло: не подтверждаем (покупка останется NotProcessedYet)
 		if release then
 			entry.releaseOk = false
@@ -249,6 +251,11 @@ function writeProfile(player, entry, release)
 		return false
 	end
 	return true
+end
+
+-- Профиль загружен (в Studio без API тоже true: профиль живёт в памяти)
+function DataService.isLoaded(player)
+	return profiles[player] ~= nil
 end
 
 function DataService.owns(player, packId)

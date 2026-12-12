@@ -552,7 +552,11 @@ function MatchHud:showEnd(info)
 	end
 	-- Заглушка наград: потом сюда придут реальные монеты/очки
 	local coins = info.reward and info.reward.coins or 0
-	label(0.41, 0.07, ("Марапат: +%d"):format(coins), GOLD)
+	local rewardText = ("Марапат: +%d"):format(coins)
+	if info.note then
+		rewardText ..= " · " .. info.note
+	end
+	label(0.41, 0.07, rewardText, GOLD)
 
 	if info.nextIn then
 		local countdown = label(0.50, 0.08, "", WHITE)

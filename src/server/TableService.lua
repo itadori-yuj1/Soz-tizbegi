@@ -15,6 +15,35 @@ local DataService = require(script.Parent.DataService)
 local TableService = {}
 TableService.__index = TableService
 
+-- Пока идёт партия, прыжок отключён: на телефоне кнопка прыжка лежит под клавиатурой,
+-- а встать со стула = выйти из матча. Выход только через «Шығу» (unseat ставит Sit = false).
+local function setJumpLocked(hum, locked)
+	if not hum or not hum.Parent then
+		return
+	end
+	if locked then
+		if hum:GetAttribute("SozJumpPower") == nil then
+			hum:SetAttribute("SozJumpPower", hum.JumpPower)
+			hum:SetAttribute("SozJumpHeight", hum.JumpHeight)
+		end
+		hum.JumpPower = 0
+		hum.JumpHeight = 0
+	else
+		local p, h = hum:GetAttribute("SozJumpPower"), hum:GetAttribute("SozJumpHeight")
+		if p ~= nil then
+			hum.JumpPower = p
+			hum.JumpHeight = h
+			hum:SetAttribute("SozJumpPower", nil)
+			hum:SetAttribute("SozJumpHeight", nil)
+		end
+	end
+end
+
+local function humanoidOf(player)
+	local char = player and player.Character
+	return char and char:FindFirstChildOfClass("Humanoid")
+end
+
 local function playerFromSeat(seat)
 	local hum = seat.Occupant
 	if not hum then
@@ -188,11 +217,15 @@ function TableService:_onSeat(tbl, seat)
 		return
 	end
 
-	-- Тот, кто сейчас в тренировочной партии, за стол сесть не может
-	if new and self.gameOf[new] and self.gameOf[new] ~= tbl.game then
+	-- За стол нельзя: тот, кто в тренировочной партии, и тот, чей профиль ещё не загружен
+	-- (иначе награда за победу молча потеряется)
+	if new and ((self.gameOf[new] and self.gameOf[new] ~= tbl.game) or not DataService.isLoaded(new)) then
 		local hum = seat.Occupant
 		if hum then
 			hum.Sit = false
+		end
+		if not DataService.isLoaded(new) then
+			self.remote:FireClient(new, { type = "notice", text = "Профиль жүктелуде, сәл күтіңіз" })
 		end
 		return
 	end
@@ -200,8 +233,13 @@ function TableService:_onSeat(tbl, seat)
 	tbl.seatPlayer[seat] = new
 	if old then
 		self.seatedAt[old] = nil
+		setJumpLocked(humanoidOf(old), false)
 		if tbl.game then
 			tbl.game:removePlayer(old)
+			-- сразу освобождаем: иначе до конца чужой партии нельзя начать тренировку
+			if self.gameOf[old] == tbl.game then
+				self.gameOf[old] = nil
+			end
 		end
 		self.remote:FireClient(old, { type = "lobbyLeft" })
 	end
@@ -265,6 +303,7 @@ function TableService:_startGame(tbl)
 	tbl.game = game
 	for _, p in players do
 		self.gameOf[p] = game
+		setJumpLocked(humanoidOf(p), true)
 	end
 	for _, seat in tbl.seats do
 		if not tbl.seatPlayer[seat] then
@@ -275,7 +314,7 @@ function TableService:_startGame(tbl)
 	game.center = tbl.center
 	game.rewardFn = function(seat, isWinner, info)
 		-- seat.player пуст, если игрок вышел из партии досрочно: награды нет.
-		-- Короткая партия (info.short): никто ничего не получает, против договорных выходов.
+		-- Партия не засчитана (info.short, см. Config.MIN_WORDS_FOR_RESULT): никто ничего не получает.
 		if not seat.player or (info and info.short) then
 			return { coins = 0 }
 		end
@@ -292,6 +331,7 @@ function TableService:_startGame(tbl)
 			if self.gameOf[p] == g then
 				self.gameOf[p] = nil
 			end
+			setJumpLocked(humanoidOf(p), false)
 		end
 		tbl.game = nil
 		tbl.state = "idle"
