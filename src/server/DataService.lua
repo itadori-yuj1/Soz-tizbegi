@@ -32,7 +32,7 @@ local LOAD_WAIT = 15 -- сколько ждём освобождения лок�
 local RETRY_DELAY = 3
 
 local store = DataStoreService:GetDataStore(STORE_NAME)
-local profiles = {} -- [Player] = { data = {...}, key = string, persist = bool, lost = bool }
+local profiles = {} -- [Player] = { data = {...}, key = string, persist = bool, lost = bool, saving = bool, released = bool, releaseOk = bool? }
 local syncHandler = nil
 
 local function defaultData()
@@ -146,11 +146,72 @@ end
 
 -- Сохраняет профиль и продлевает лок. release = true: снять лок (выход игрока).
 -- Возвращает true, если данные в безопасности.
+--
+-- Одновременно для игрока идёт не больше одного UpdateAsync (флаг entry.saving):
+--  * DataService.save ждёт текущее сохранение и пишет само: покупка подтверждается только реальной записью;
+--  * DataService.autosave пропускает такт, если сохранение уже идёт: потоки не копятся при тормозах DataStore;
+--  * финальное (release) выполняется ровно один раз, даже если его вызвали и PlayerRemoving, и BindToClose;
+--    второй вызов ждёт результат первого.
+local SAVE_WAIT = 20 -- сколько ждём текущее сохранение, дольше: считаем неудачей
+
+local writeProfile -- объявлено ниже
+
+local function waitUntil(cond)
+	local started = os.clock()
+	while not cond() and os.clock() - started < SAVE_WAIT do
+		task.wait(0.1)
+	end
+	return cond()
+end
+
 function DataService.save(player, release)
 	local entry = profiles[player]
 	if not entry then
 		return true
 	end
+	if entry.released then
+		if not release then
+			-- финальное сохранение уже началось: новые изменения (покупка) в него могли не попасть,
+			-- поэтому не подтверждаем. Roblox повторит ProcessReceipt в следующей сессии.
+			return false
+		end
+		-- второй вызов финального (PlayerRemoving + BindToClose): ждём итог первого
+		waitUntil(function()
+			return entry.releaseOk ~= nil
+		end)
+		return entry.releaseOk == true
+	end
+	if release then
+		entry.released = true -- с этого момента автосохранения не стартуют
+	end
+	if not waitUntil(function()
+		return not entry.saving
+	end) then
+		-- предыдущее сохранение зависло: не подтверждаем (покупка останется NotProcessedYet)
+		if release then
+			entry.releaseOk = false
+		end
+		return false
+	end
+	entry.saving = true
+	local ok = writeProfile(player, entry, release == true)
+	entry.saving = false
+	if release then
+		entry.releaseOk = ok
+	end
+	return ok
+end
+
+-- Для периодического автосохранения: если сохранение уже идёт или игрок выходит, просто пропускаем
+function DataService.autosave(player)
+	local entry = profiles[player]
+	if not entry or entry.saving or entry.released then
+		return
+	end
+	DataService.save(player, false)
+end
+
+function writeProfile(player, entry, release)
 	if not entry.persist then
 		return RunService:IsStudio() -- вне Studio без сохранения нельзя подтверждать покупки
 	end
@@ -270,7 +331,7 @@ function DataService.init()
 		while true do
 			task.wait(AUTOSAVE_SECONDS)
 			for player in profiles do
-				task.spawn(DataService.save, player, false)
+				task.spawn(DataService.autosave, player)
 			end
 		end
 	end)

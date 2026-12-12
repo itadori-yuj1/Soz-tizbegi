@@ -245,7 +245,7 @@ tableState.OnClientEvent:Connect(function(p)
 		keyboard:setEnabled(p.whoId == player.UserId)
 	elseif p.type == "word" then
 		keyboard:setEnabled(false) -- ход закрыт, следующий откроет событие turn
-		local mine = p.by == player.DisplayName
+		local mine = p.byId == player.UserId -- по UserId: DisplayName не уникален, у бота byId = nil
 		hud:onWord(p.by, p.word, mine)
 		if mine then
 			KeySoundPlayer.PlayWordAccepted(utf8.len(p.word) or 0)
@@ -258,9 +258,9 @@ tableState.OnClientEvent:Connect(function(p)
 		hud:onReject(REJECT_TEXT[p.reason] or "Қате")
 	elseif p.type == "timeout" then
 		keyboard:setEnabled(false)
-		hud:onTimeout(p.who, p.lives)
+		hud:onTimeout(p.whoIndex, p.who, p.lives)
 	elseif p.type == "eliminated" then
-		hud:onEliminated(p.who)
+		hud:onEliminated(p.whoIndex)
 	elseif p.type == "end" then
 		inGame = false
 		currentTurnId = nil
@@ -268,7 +268,7 @@ tableState.OnClientEvent:Connect(function(p)
 		keyboard:setEnabled(false)
 		keyboard.frame.Visible = false
 		local info = {
-			won = p.winner == player.DisplayName,
+			won = p.winnerId ~= nil and p.winnerId == player.UserId,
 			winner = p.winner,
 			reward = p.reward,
 		}

@@ -111,7 +111,7 @@ joinPractice.OnServerEvent:Connect(function(player, level, botCount)
 		gameOf[player] = nil
 	end
 	gameOf[player] = g
-	task.spawn(g.run, g)
+	task.spawn(g.runSafe, g)
 end)
 
 leaveMatch.OnServerEvent:Connect(function(player)

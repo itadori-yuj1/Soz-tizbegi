@@ -309,7 +309,7 @@ function TableService:_startGame(tbl)
 	end
 
 	self:_updateSign(tbl, nil, "")
-	task.spawn(game.run, game)
+	task.spawn(game.runSafe, game)
 end
 
 return TableService

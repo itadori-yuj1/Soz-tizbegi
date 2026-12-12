@@ -236,7 +236,7 @@ function MatchHud:setSeats(seats)
 	local count = math.max(#seats, 1)
 	for i, s in seats do
 		self._maxLives = math.max(self._maxLives, s.lives)
-		local active = (s.name == self._active) and s.alive
+		local active = (i == self._active) and s.alive
 		local card = make("Frame", {
 			Size = UDim2.fromScale(math.min(0.23, 0.97 / count - 0.01), 1),
 			LayoutOrder = i,
@@ -275,13 +275,13 @@ function MatchHud:setSeats(seats)
 			corner(dot, 0.5)
 			dots[k] = dot
 		end
-		self._dots[s.name] = dots
+		self._dots[i] = dots
 	end
 end
 
 -- Анимация потери жизни: потерянная точка вспыхивает, уменьшается и становится серой
-function MatchHud:_animateLifeLost(who, livesLeft)
-	local dots = self._dots[who]
+function MatchHud:_animateLifeLost(seatIndex, livesLeft)
+	local dots = self._dots[seatIndex]
 	local dot = dots and dots[livesLeft + 1]
 	if not dot then
 		return
@@ -366,7 +366,7 @@ function MatchHud:onStart(startWord, seats)
 end
 
 function MatchHud:onTurn(p)
-	self._active = p.who
+	self._active = p.whoIndex -- номер места: имена не уникальны
 	self._turnTime = p.turnTime
 	self._deadline = p.deadline
 	self._lastTickSecond = nil
@@ -397,7 +397,7 @@ function MatchHud:applyState(p)
 		self:onTurn(p) -- таймер считается от deadline, поэтому сразу верный
 	else
 		self:_stopTimer()
-		self._active = p.who
+		self._active = p.whoIndex
 		self._badge.Text = p.letter or ""
 		self:setSeats(p.seats)
 	end
@@ -427,23 +427,22 @@ function MatchHud:onReject(message)
 	self:_setInfo(message, RED, 1.6)
 end
 
-function MatchHud:onTimeout(who, lives)
+-- seatIndex: номер места из события (идентичность), who: имя только для подписи
+function MatchHud:onTimeout(seatIndex, who, lives)
 	self:_stopTimer()
-	for _, s in self._seats do
-		if s.name == who then
-			s.lives = lives
-		end
+	local s = self._seats and self._seats[seatIndex]
+	if s then
+		s.lives = lives
 	end
 	self:setSeats(self._seats)
-	self:_animateLifeLost(who, lives)
-	self:_setInfo(who .. ": уақыт бітті", RED, 1.6)
+	self:_animateLifeLost(seatIndex, lives)
+	self:_setInfo((who or "") .. ": уақыт бітті", RED, 1.6)
 end
 
-function MatchHud:onEliminated(who)
-	for _, s in self._seats do
-		if s.name == who then
-			s.alive = false
-		end
+function MatchHud:onEliminated(seatIndex)
+	local s = self._seats and self._seats[seatIndex]
+	if s then
+		s.alive = false
 	end
 	self:setSeats(self._seats)
 end

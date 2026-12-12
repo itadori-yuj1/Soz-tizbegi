@@ -1,7 +1,9 @@
 -- Одна партия за столом. Вся логика на сервере: ходы, таймер, жизни, проверка слов.
 -- Клиент только шлёт SubmitWord и получает события TableState.
 --
--- Места (seats): { player = Player?, bot = "easy"|"medium"|"hard"?, name, lives, alive }
+-- Места (seats): { player = Player?, bot = "easy"|"medium"|"hard"?, name, lives, alive, index }
+-- Идентичность в событиях: номер места (whoIndex/byIndex/winnerIndex) и UserId (whoId/byId/winnerId).
+-- Имена (DisplayName) только для показа: они не уникальны.
 -- События для клиентов (type): start, turn, word, reject (только отправителю), timeout, eliminated, end,
 -- state (полный снимок по запросу клиента).
 -- Общие события несут seq (номер по порядку в партии): по пропуску клиент запрашивает снимок.
@@ -44,6 +46,10 @@ function TableGame.new(dict, seats, tableStateRemote)
 		onAnomaly = nil, -- function(player, info): подозрительное поведение, задаёт сервис (иначе warn)
 	}, TableGame)
 
+	for i, seat in seats do
+		seat.index = i
+	end
+
 	-- Буква играбельна, если на неё достаточно слов в словаре и остались неиспользованные
 	self._isPlayable = function(letter)
 		return dict:startCount(letter) >= Config.MIN_START_COUNT and dict:hasUnused(letter, self.used)
@@ -66,6 +72,19 @@ function TableGame:_snapshot()
 		}
 	end
 	return out
+end
+
+-- Внешний колбэк (награды, табличка стола, лог) не должен ронять партию
+local function safeCall(name, fn, ...)
+	if not fn then
+		return nil
+	end
+	local ok, result = pcall(fn, ...)
+	if not ok then
+		warn(("[TableGame] ошибка в %s: %s"):format(name, tostring(result)))
+		return nil
+	end
+	return result
 end
 
 function TableGame:_nextSeq()
@@ -173,7 +192,7 @@ function TableGame:_checkSpeed(seat, word, answerTime)
 	if seat.fastAnswers == Config.FAST_ANSWER_FLAG then
 		local info = { kind = "suspicious_speed", word = word, answerTime = answerTime, count = seat.fastAnswers }
 		if self.onAnomaly then
-			self.onAnomaly(seat.player, info)
+			safeCall("onAnomaly", self.onAnomaly, seat.player, info)
 		else
 			warn(("[Сөз Тізбегі] аномалия: %s (%d) быстрые ответы x%d"):format(
 				seat.player.Name, seat.player.UserId, seat.fastAnswers))
@@ -188,10 +207,15 @@ function TableGame:_accept(seat, word, answerTime)
 	self.used[word] = true
 	self.chain[#self.chain + 1] = word
 	self:_advanceLetter(word)
-	self:_broadcast({ type = "word", by = seat.name, word = word, nextLetter = self.letter })
-	if self.onWord then
-		self.onWord(word)
-	end
+	self:_broadcast({
+		type = "word",
+		by = seat.name,
+		byIndex = seat.index,
+		byId = seat.player and seat.player.UserId or nil,
+		word = word,
+		nextLetter = self.letter,
+	})
+	safeCall("onWord", self.onWord, word)
 end
 
 -- Вызывается из RemoteEvent SubmitWord (игрок -> сервер): turnId из события turn и текст.
@@ -250,6 +274,7 @@ function TableGame:stateFor(player)
 		turnId = self.turnToken,
 		open = self.running and self.turnResult == nil, -- идёт ли приём слов сейчас
 		who = seat and seat.name or nil,
+		whoIndex = seat and seat.index or nil,
 		whoId = seat and seat.player and seat.player.UserId or nil,
 		letter = self.letter,
 		fromLetter = self.letterFrom,
@@ -310,6 +335,7 @@ function TableGame:_playTurn(seat)
 		type = "turn",
 		turnId = token,
 		who = seat.name,
+		whoIndex = seat.index,
 		whoId = seat.player and seat.player.UserId or nil,
 		letter = self.letter,
 		fromLetter = self.letterFrom,
@@ -344,10 +370,10 @@ function TableGame:_playTurn(seat)
 	self.turnResult = "timeout"
 	self.turnsPlayed += 1
 	seat.lives -= 1
-	self:_broadcast({ type = "timeout", who = seat.name, lives = seat.lives })
+	self:_broadcast({ type = "timeout", who = seat.name, whoIndex = seat.index, lives = seat.lives })
 	if seat.lives <= 0 then
 		seat.alive = false
-		self:_broadcast({ type = "eliminated", who = seat.name })
+		self:_broadcast({ type = "eliminated", who = seat.name, whoIndex = seat.index })
 	end
 	task.wait(Config.BETWEEN_TURNS)
 end
@@ -360,9 +386,7 @@ function TableGame:run()
 	self.chain[1] = startWord
 	self:_advanceLetter(startWord)
 	self:_broadcast({ type = "start", startWord = startWord, seats = self:_snapshot(), center = self.center })
-	if self.onWord then
-		self.onWord(startWord)
-	end
+	safeCall("onWord", self.onWord, startWord)
 	task.wait(1)
 
 	local idx = 0
@@ -395,21 +419,60 @@ function TableGame:_finish()
 	-- Итог у каждого игрока свой: награда зависит от того, победил ли он
 	for _, seat in self.seats do
 		if seat.player then
-			local reward = self.rewardFn and self.rewardFn(seat, seat == winner, info) or { coins = 0 }
+			local reward = safeCall("rewardFn", self.rewardFn, seat, seat == winner, info) or { coins = 0 }
 			self.remote:FireClient(seat.player, {
 				type = "end",
 				seq = seq,
 				short = info.short,
 				winner = winner and winner.name or nil,
+				winnerIndex = winner and winner.index or nil,
+				winnerId = winner and winner.player and winner.player.UserId or nil,
 				words = #self.chain,
 				nextIn = self.nextIn,
 				reward = reward,
 			})
 		end
 	end
-	if self.onEnd then
-		self.onEnd(self, winner)
+	self:_callOnEnd(winner)
+end
+
+-- onEnd вызывается ровно один раз: он освобождает стол и gameOf
+function TableGame:_callOnEnd(winner)
+	if self._ended then
+		return
 	end
+	self._ended = true
+	safeCall("onEnd", self.onEnd, self, winner)
+end
+
+-- Точка запуска партии. Любая ошибка внутри run не оставляет стол «занятым навсегда»:
+-- игрокам уходит end (aborted), onEnd освобождает стол и gameOf.
+function TableGame:runSafe()
+	local ok, err = xpcall(self.run, debug.traceback, self)
+	if ok then
+		return
+	end
+	warn("[TableGame] партия прервана ошибкой:\n" .. tostring(err))
+	self.running = false
+	if self._ended then
+		return
+	end
+	local seq = self:_nextSeq()
+	for _, seat in self.seats do
+		if seat.player then
+			pcall(function()
+				self.remote:FireClient(seat.player, {
+					type = "end",
+					seq = seq,
+					aborted = true,
+					words = #self.chain,
+					nextIn = self.nextIn,
+					reward = { coins = 0 },
+				})
+			end)
+		end
+	end
+	self:_callOnEnd(nil)
 end
 
 return TableGame
