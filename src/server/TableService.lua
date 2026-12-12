@@ -273,9 +273,10 @@ function TableService:_startGame(tbl)
 	end
 
 	game.center = tbl.center
-	game.rewardFn = function(seat, isWinner)
-		-- seat.player пуст, если игрок вышел из партии досрочно: награды нет
-		if not seat.player then
+	game.rewardFn = function(seat, isWinner, info)
+		-- seat.player пуст, если игрок вышел из партии досрочно: награды нет.
+		-- Короткая партия (info.short): никто ничего не получает, против договорных выходов.
+		if not seat.player or (info and info.short) then
 			return { coins = 0 }
 		end
 		local coins = isWinner and Config.COINS_WIN or Config.COINS_PLAY

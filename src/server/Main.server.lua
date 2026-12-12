@@ -30,6 +30,7 @@ local joinPractice = makeRemote("JoinPractice") -- клиент -> сервер
 local leaveMatch = makeRemote("LeaveMatch") -- клиент -> сервер («Шығу»)
 local profileUpdate = makeRemote("ProfileUpdate") -- сервер -> клиент (монеты, паки)
 local requestProfile = makeRemote("RequestProfile") -- клиент -> сервер
+local requestState = makeRemote("RequestState") -- клиент -> сервер: прислать полный снимок партии
 local buyPack = makeRemote("BuyPack") -- клиент -> сервер (packId, "coins"|"robux")
 local equipPack = makeRemote("EquipPack") -- клиент -> сервер (packId)
 
@@ -63,10 +64,24 @@ local function allowSubmit(player)
 	return e.n <= 6
 end
 
-submitWord.OnServerEvent:Connect(function(player, text)
+submitWord.OnServerEvent:Connect(function(player, turnId, text)
 	local g = gameOf[player]
 	if g and allowSubmit(player) then
-		g:submit(player, text)
+		g:submit(player, turnId, text)
+	end
+end)
+
+-- Снимок партии для клиента, потерявшего состояние. Не чаще раза в STATE_REQUEST_COOLDOWN секунд.
+local stateRequestAt = {}
+requestState.OnServerEvent:Connect(function(player)
+	local now = os.clock()
+	if stateRequestAt[player] and now - stateRequestAt[player] < Config.STATE_REQUEST_COOLDOWN then
+		return
+	end
+	stateRequestAt[player] = now
+	local g = gameOf[player]
+	if g and g.running then
+		tableState:FireClient(player, g:stateFor(player))
 	end
 end)
 
@@ -116,4 +131,5 @@ Players.PlayerRemoving:Connect(function(player)
 		gameOf[player] = nil
 	end
 	submitLog[player] = nil
+	stateRequestAt[player] = nil
 end)

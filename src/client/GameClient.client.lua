@@ -20,6 +20,7 @@ local profileUpdate = remotes:WaitForChild("ProfileUpdate")
 local requestProfile = remotes:WaitForChild("RequestProfile")
 local buyPack = remotes:WaitForChild("BuyPack")
 local equipPack = remotes:WaitForChild("EquipPack")
+local requestState = remotes:WaitForChild("RequestState")
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "SozTizbegi"
@@ -39,7 +40,20 @@ local REJECT_TEXT = {
 	letter = "Басқа әріптен басталуы керек",
 	unknown = "Сөздікте жоқ",
 	used = "Бұл сөз қолданылды",
+	limit = "Әрекеттер таусылды",
 }
+
+-- Синхронизация с сервером: turnId текущего хода (отправляется вместе со словом)
+-- и seq последнего общего события партии (по пропуску просим полный снимок).
+local currentTurnId = nil
+local lastSeq = nil
+local lastStateRequest = -math.huge
+local function requestStateSoon()
+	if os.clock() - lastStateRequest >= 1 then
+		lastStateRequest = os.clock()
+		requestState:FireServer()
+	end
+end
 
 -- mode: nil (лобби) | "practice" | "table"
 local mode = nil
@@ -146,10 +160,55 @@ hud:setLeaveHandler(function()
 end)
 
 keyboard.Submitted:Connect(function(text)
-	submitWord:FireServer(text)
+	if currentTurnId then
+		submitWord:FireServer(currentTurnId, text)
+	end
 end)
 
+-- Общая подготовка экрана к партии (и по событию start, и по снимку state)
+local function enterMatch(center)
+	inGame = true
+	shop:close()
+	hud:hideOverlay()
+	hud:setBanner(nil)
+	keyboard:clear()
+	keyboard:setEnabled(false)
+	keyboard.frame.Visible = true
+	refreshLobbyUi()
+	if center then
+		TableCamera.focus(center)
+	end
+end
+
+-- true, если событие надо пропустить (дубль или старое)
+local function checkSeq(p)
+	if not p.seq then
+		return false -- события лобби без номера
+	end
+	if p.type == "start" or p.type == "state" then
+		lastSeq = p.seq
+		return false
+	end
+	if lastSeq == nil then
+		-- пропустили start (HUD появился позже): применяем событие и просим снимок
+		lastSeq = p.seq
+		requestStateSoon()
+		return false
+	end
+	if p.seq <= lastSeq then
+		return true
+	end
+	if p.seq > lastSeq + 1 then
+		requestStateSoon() -- что-то пропустили: снимок поправит
+	end
+	lastSeq = p.seq
+	return false
+end
+
 tableState.OnClientEvent:Connect(function(p)
+	if checkSeq(p) then
+		return
+	end
 	if p.type == "lobby" then
 		if not inGame then
 			mode = "table"
@@ -166,36 +225,46 @@ tableState.OnClientEvent:Connect(function(p)
 			backToLobby()
 		end
 	elseif p.type == "start" then
-		inGame = true
-		shop:close()
-		hud:hideOverlay()
-		hud:setBanner(nil)
-		keyboard:clear()
-		keyboard:setEnabled(false)
-		keyboard.frame.Visible = true
-		refreshLobbyUi()
+		currentTurnId = nil
+		enterMatch(p.center)
 		hud:onStart(p.startWord, p.seats)
-		if p.center then
-			TableCamera.focus(p.center)
+	elseif p.type == "state" then
+		if not p.running then
+			return
 		end
+		if not inGame then
+			mode = mode or "table"
+			enterMatch(p.center)
+		end
+		currentTurnId = p.turnId
+		hud:applyState(p)
+		keyboard:setEnabled(p.open and p.whoId == player.UserId)
 	elseif p.type == "turn" then
+		currentTurnId = p.turnId
 		hud:onTurn(p)
 		keyboard:setEnabled(p.whoId == player.UserId)
 	elseif p.type == "word" then
+		keyboard:setEnabled(false) -- ход закрыт, следующий откроет событие turn
 		local mine = p.by == player.DisplayName
 		hud:onWord(p.by, p.word, mine)
 		if mine then
 			KeySoundPlayer.PlayWordAccepted(utf8.len(p.word) or 0)
 		end
 	elseif p.type == "reject" then
+		if p.turnId ~= currentTurnId then
+			return -- ответ на слово прошлого хода
+		end
 		KeySoundPlayer.PlayWordRejected()
 		hud:onReject(REJECT_TEXT[p.reason] or "Қате")
 	elseif p.type == "timeout" then
+		keyboard:setEnabled(false)
 		hud:onTimeout(p.who, p.lives)
 	elseif p.type == "eliminated" then
 		hud:onEliminated(p.who)
 	elseif p.type == "end" then
 		inGame = false
+		currentTurnId = nil
+		lastSeq = nil
 		keyboard:setEnabled(false)
 		keyboard.frame.Visible = false
 		local info = {

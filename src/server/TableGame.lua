@@ -2,7 +2,10 @@
 -- Клиент только шлёт SubmitWord и получает события TableState.
 --
 -- Места (seats): { player = Player?, bot = "easy"|"medium"|"hard"?, name, lives, alive }
--- События для клиентов (type): start, turn, word, reject (только отправителю), timeout, eliminated, end
+-- События для клиентов (type): start, turn, word, reject (только отправителю), timeout, eliminated, end,
+-- state (полный снимок по запросу клиента).
+-- Общие события несут seq (номер по порядку в партии): по пропуску клиент запрашивает снимок.
+-- Событие turn несёт turnId: клиент отправляет его вместе со словом, старые пакеты отбрасываются.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -25,8 +28,11 @@ function TableGame.new(dict, seats, tableStateRemote)
 		letter = nil,
 		current = nil,
 		deadline = 0,
-		turnResult = nil, -- nil | "word" | "left"
-		turnToken = 0,
+		turnResult = nil, -- nil (идёт приём) | "word" | "timeout" | "left"
+		turnToken = 0, -- он же turnId для клиента
+		turnStart = 0,
+		turnsPlayed = 0, -- ходов, закончившихся словом или тайм-аутом
+		seq = 0,
 		running = false,
 		exhausted = false,
 		onEnd = nil,
@@ -35,6 +41,7 @@ function TableGame.new(dict, seats, tableStateRemote)
 		center = nil, -- центр стола (для камеры клиента), задаёт TableService
 		nextIn = nil, -- через сколько секунд следующая партия за столом (для экрана итогов)
 		letterFrom = nil, -- буква, с которой сработало правило отката (иначе nil)
+		onAnomaly = nil, -- function(player, info): подозрительное поведение, задаёт сервис (иначе warn)
 	}, TableGame)
 
 	-- Буква играбельна, если на неё достаточно слов в словаре и остались неиспользованные
@@ -61,7 +68,13 @@ function TableGame:_snapshot()
 	return out
 end
 
+function TableGame:_nextSeq()
+	self.seq += 1
+	return self.seq
+end
+
 function TableGame:_broadcast(payload)
+	payload.seq = self:_nextSeq()
 	for _, seat in self.seats do
 		if seat.player then
 			self.remote:FireClient(seat.player, payload)
@@ -144,8 +157,34 @@ end
 
 -- ===== принятие слова =====
 
-function TableGame:_accept(seat, word)
+function TableGame:_reject(player, reason)
+	self.remote:FireClient(player, { type = "reject", reason = reason, turnId = self.turnToken })
+end
+
+-- Подсчёт быстрых ответов: только запись об аномалии, решение принимает человек
+function TableGame:_checkSpeed(seat, word, answerTime)
+	if not seat.player or not answerTime then
+		return
+	end
+	if answerTime >= Config.FAST_ANSWER_SEC or (utf8.len(word) or 0) < Config.FAST_ANSWER_MIN_LEN then
+		return
+	end
+	seat.fastAnswers = (seat.fastAnswers or 0) + 1
+	if seat.fastAnswers == Config.FAST_ANSWER_FLAG then
+		local info = { kind = "suspicious_speed", word = word, answerTime = answerTime, count = seat.fastAnswers }
+		if self.onAnomaly then
+			self.onAnomaly(seat.player, info)
+		else
+			warn(("[Сөз Тізбегі] аномалия: %s (%d) быстрые ответы x%d"):format(
+				seat.player.Name, seat.player.UserId, seat.fastAnswers))
+		end
+	end
+end
+
+-- answerTime: секунды от начала хода (по серверу); у бота nil
+function TableGame:_accept(seat, word, answerTime)
 	self.turnResult = "word"
+	self:_checkSpeed(seat, word, answerTime)
 	self.used[word] = true
 	self.chain[#self.chain + 1] = word
 	self:_advanceLetter(word)
@@ -155,38 +194,73 @@ function TableGame:_accept(seat, word)
 	end
 end
 
--- Вызывается из RemoteEvent SubmitWord (игрок -> сервер)
-function TableGame:submit(player, raw)
+-- Вызывается из RemoteEvent SubmitWord (игрок -> сервер): turnId из события turn и текст.
+-- Порядок проверок важен: сначала всё, что отбрасывается молча (чужой/закрытый/старый/поздний ход),
+-- потом лимит попыток, потом сама проверка слова.
+function TableGame:submit(player, turnId, raw)
 	if not self.running or self.turnResult then
-		return
+		return -- ход уже закрыт: второй тап, повтор пакета
 	end
 	local seat = self.current
 	if not seat or seat.player ~= player then
 		return -- не твой ход
 	end
-	if workspace:GetServerTimeNow() > self.deadline + Config.GRACE then
-		return
+	if type(turnId) ~= "number" or turnId ~= self.turnToken then
+		return -- пакет от прошлого хода (опоздал) или подделан
 	end
-
-	local function reject(reason)
-		self.remote:FireClient(player, { type = "reject", reason = reason })
+	local now = workspace:GetServerTimeNow()
+	if now > self.deadline + Config.GRACE then
+		return -- пришло после дедлайна; время клиента не учитываем
+	end
+	if seat.turnRejects >= Config.MAX_REJECTS_PER_TURN then
+		return self:_reject(player, "limit")
 	end
 
 	local word = Rules.normalize(raw)
+	local reason = nil
 	if not word then
-		return reject("format")
+		reason = "format"
+	elseif Rules.firstLetter(word) ~= self.letter then
+		reason = "letter"
+	elseif not self.dict:has(word) then
+		reason = "unknown"
+	elseif self.used[word] then
+		reason = "used"
 	end
-	if Rules.firstLetter(word) ~= self.letter then
-		return reject("letter")
+	if reason then
+		-- Неверное слово НЕ сбрасывает таймер и не отнимает жизнь, но попытки за ход ограничены.
+		seat.turnRejects += 1
+		return self:_reject(player, reason)
 	end
-	if not self.dict:has(word) then
-		return reject("unknown")
+	self:_accept(seat, word, now - self.turnStart)
+end
+
+-- Полный снимок для клиента, который потерял состояние (пересоздал HUD, пропустил событие).
+-- Не увеличивает seq: клиент берёт его seq как текущий.
+function TableGame:stateFor(player)
+	local seat = self.current
+	local tail = {}
+	for i = math.max(1, #self.chain - 4), #self.chain do
+		tail[#tail + 1] = self.chain[i]
 	end
-	if self.used[word] then
-		return reject("used")
-	end
-	-- Неверное слово НЕ сбрасывает таймер и не отнимает жизнь: игрок просто пробует ещё раз.
-	self:_accept(seat, word)
+	return {
+		type = "state",
+		seq = self.seq,
+		running = self.running,
+		turnId = self.turnToken,
+		open = self.running and self.turnResult == nil, -- идёт ли приём слов сейчас
+		who = seat and seat.name or nil,
+		whoId = seat and seat.player and seat.player.UserId or nil,
+		letter = self.letter,
+		fromLetter = self.letterFrom,
+		deadline = self.deadline,
+		turnTime = self:_turnTime(),
+		round = self.round,
+		seats = self:_snapshot(),
+		chainTail = tail,
+		words = #self.chain,
+		center = self.center,
+	}
 end
 
 function TableGame:_scheduleBot(seat, token, turnTime)
@@ -228,10 +302,13 @@ function TableGame:_playTurn(seat)
 	self.turnResult = nil
 	self.turnToken += 1
 	local token = self.turnToken
-	self.deadline = workspace:GetServerTimeNow() + turnTime
+	seat.turnRejects = 0
+	self.turnStart = workspace:GetServerTimeNow()
+	self.deadline = self.turnStart + turnTime
 
 	self:_broadcast({
 		type = "turn",
+		turnId = token,
 		who = seat.name,
 		whoId = seat.player and seat.player.UserId or nil,
 		letter = self.letter,
@@ -254,6 +331,7 @@ function TableGame:_playTurn(seat)
 		return
 	end
 	if self.turnResult == "word" then
+		self.turnsPlayed += 1
 		task.wait(Config.BETWEEN_TURNS)
 		return
 	end
@@ -261,7 +339,10 @@ function TableGame:_playTurn(seat)
 		return
 	end
 
-	-- Таймер истёк: минус жизнь. Буква остаётся прежней для следующего игрока.
+	-- Таймер истёк: закрываем ход ДО любых ожиданий, чтобы позднее слово уже не прошло.
+	-- Буква остаётся прежней для следующего игрока.
+	self.turnResult = "timeout"
+	self.turnsPlayed += 1
 	seat.lives -= 1
 	self:_broadcast({ type = "timeout", who = seat.name, lives = seat.lives })
 	if seat.lives <= 0 then
@@ -307,12 +388,18 @@ function TableGame:_finish()
 		end
 	end
 	self.running = false
+	-- Короткая партия (кто-то вышел в самом начале): результат не засчитывается,
+	-- чтобы нельзя было фармить победы договорными выходами.
+	local info = { short = self.turnsPlayed < Config.MIN_TURNS_FOR_RESULT, turns = self.turnsPlayed }
+	local seq = self:_nextSeq()
 	-- Итог у каждого игрока свой: награда зависит от того, победил ли он
 	for _, seat in self.seats do
 		if seat.player then
-			local reward = self.rewardFn and self.rewardFn(seat, seat == winner) or { coins = 0 }
+			local reward = self.rewardFn and self.rewardFn(seat, seat == winner, info) or { coins = 0 }
 			self.remote:FireClient(seat.player, {
 				type = "end",
+				seq = seq,
+				short = info.short,
 				winner = winner and winner.name or nil,
 				words = #self.chain,
 				nextIn = self.nextIn,

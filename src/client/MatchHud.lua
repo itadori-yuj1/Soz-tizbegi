@@ -380,6 +380,29 @@ function MatchHud:onTurn(p)
 	self:setSeats(p.seats)
 end
 
+-- Восстановление по полному снимку сервера (после пропуска события или пересоздания HUD)
+function MatchHud:applyState(p)
+	self._chain = table.clone(p.chainTail or {})
+	self._maxLives = 3
+	self.root.Visible = true
+	self._typed = ""
+	self._input.Text = ""
+	local recent = {}
+	for i = math.max(1, #self._chain - 2), #self._chain do
+		table.insert(recent, self._chain[i])
+	end
+	self._infoDefault = table.concat(recent, "  >  ")
+	self:_setInfo(self._infoDefault)
+	if p.open then
+		self:onTurn(p) -- таймер считается от deadline, поэтому сразу верный
+	else
+		self:_stopTimer()
+		self._active = p.who
+		self._badge.Text = p.letter or ""
+		self:setSeats(p.seats)
+	end
+end
+
 function MatchHud:onWord(by, word, mine)
 	self:_stopTimer()
 	table.insert(self._chain, word)
