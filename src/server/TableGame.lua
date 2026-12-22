@@ -261,7 +261,10 @@ function TableGame:submit(player, turnId, raw)
 	end
 	if reason then
 		-- Неверное слово НЕ сбрасывает таймер и не отнимает жизнь, но попытки за ход ограничены.
-		seat.turnRejects += 1
+		-- format (пусто, чужой символ) попытку не тратит: его ограничивает только лимит частоты в Main.
+		if reason ~= "format" then
+			seat.turnRejects += 1
+		end
 		return self:_reject(player, reason)
 	end
 	self:_accept(seat, word, now - self.turnStart)
