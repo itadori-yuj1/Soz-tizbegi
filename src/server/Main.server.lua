@@ -108,16 +108,21 @@ joinPractice.OnServerEvent:Connect(function(player, level, botCount)
 	local g = TableGame.new(dict, seats, tableState)
 	g.onEnd = function(game_)
 		-- чистим только свою партию: игрок мог уже выйти и начать новую
-		for _, seat in game_.seats do
-			if seat.player and gameOf[seat.player] == game_ then
-				gameOf[seat.player] = nil
-			end
-		end
 		if gameOf[player] == game_ then
 			gameOf[player] = nil
+			tables:releasePractice(player)
 		end
 	end
-	gameOf[player] = g
+	gameOf[player] = g -- до посадки: она ждёт, повторное нажатие не должно начать вторую партию
+	local center = tables:seatForPractice(player)
+	if gameOf[player] ~= g then
+		-- пока сажали, игрок нажал «Шығу» или вышел из игры
+		if center then
+			tables:releasePractice(player)
+		end
+		return
+	end
+	g.center = center
 	task.spawn(g.runSafe, g)
 end)
 

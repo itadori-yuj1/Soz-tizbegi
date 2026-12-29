@@ -7,6 +7,10 @@
 --
 -- Правила старта: >= 2 игроков за столом -> отсчёт (3 с, если стол полный; иначе 8 с).
 -- Любое изменение состава перезапускает отсчёт. Во время партии пустые места закрыты.
+--
+-- «Жаттығу»: seatForPractice сажает игрока за свободный стол и закрывает остальные места.
+-- Сама партия с ботом принадлежит Main, стол её не видит (tbl.game = nil). Стол освобождается,
+-- как только игрок встал: конец партии, «Шығу», смерть персонажа или выход из игры.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -23,6 +27,7 @@ local TAG_SEAT = "SeatSlot"
 local EXIT_DISTANCE = 3.5 -- от стула: дальше спинки и дальше касания Seat
 local EXIT_CHECKS = 4 -- сколько раз проверить, что игрок не остался на стуле (раз в 0.25 с)
 local EXIT_ANGLES = { 0, 45, -45, 90, -90 } -- 0 = прямо от стола, за спинку; остальные запасные
+local PRACTICE_SIT_TIMEOUT = 1.5 -- сколько ждём, что движок посадит игрока на стул тренировки
 
 local TableService = {}
 TableService.__index = TableService
@@ -107,6 +112,7 @@ function TableService.new(dict, remote, gameOf)
 		remote = remote,
 		gameOf = gameOf, -- общий реестр [Player] = TableGame (его ведёт и Main)
 		seatedAt = {}, -- [Player] = tbl
+		practiceSeat = setmetatable({}, { __mode = "k" }), -- [Player] = стул прошлой тренировки
 		tables = {},
 	}, TableService)
 	self:_build()
@@ -130,6 +136,107 @@ function TableService:unseat(player)
 				hum.Sit = false
 			end
 		end
+	end
+end
+
+-- ===== тренировка за столом =====
+
+function TableService:_isFree(tbl)
+	if tbl.state ~= "idle" then
+		return false
+	end
+	for _, seat in tbl.seats do
+		if tbl.seatPlayer[seat] or seat.Occupant then
+			return false
+		end
+	end
+	return true
+end
+
+-- Ближайший к точке свободный стол. nil, если свободных осталось слишком мало (PRACTICE_KEEP_FREE).
+function TableService:_freeTableFor(position)
+	local best, bestDistance
+	local free = 0
+	for _, tbl in self.tables do
+		if self:_isFree(tbl) then
+			free += 1
+			local distance = (tbl.center - position).Magnitude
+			if not best or distance < bestDistance then
+				best, bestDistance = tbl, distance
+			end
+		end
+	end
+	return free > Config.PRACTICE_KEEP_FREE and best or nil
+end
+
+-- Переносит игрока на стул свободного стола и держит стол за ним. Ждёт посадки (до PRACTICE_SIT_TIMEOUT).
+-- Возвращает центр стола для камеры или nil: тогда тренировка идёт без стола, как раньше.
+function TableService:seatForPractice(player)
+	local hum = humanoidOf(player)
+	local root = hum and hum.RootPart
+	if not root or hum.Health <= 0 or hum.SeatPart then
+		return nil
+	end
+	for _, tbl in self.tables do
+		if tbl.practice == player then
+			return nil -- прошлая посадка ещё не закончилась
+		end
+	end
+	local tbl = self:_freeTableFor(root.Position)
+	if not tbl then
+		return nil
+	end
+
+	-- На только что оставленный стул движок несколько секунд не сажает: берём другой
+	local seat
+	for _, s in tbl.seats do
+		if not s.Disabled and (not seat or seat == self.practiceSeat[player]) then
+			seat = s
+		end
+	end
+	if not seat then
+		return nil
+	end
+
+	tbl.practice = player
+	tbl.state = "playing"
+	tbl.token += 1
+	for _, s in tbl.seats do
+		s.Disabled = s ~= seat
+	end
+	self.practiceSeat[player] = seat
+	self:_updateSign(tbl)
+
+	seat:Sit(hum)
+	local deadline = os.clock() + PRACTICE_SIT_TIMEOUT
+	repeat
+		task.wait(0.1) -- минимум одна пауза: клиент успевает увидеть персонажа на стуле до камеры
+	until tbl.seatPlayer[seat] == player or tbl.practice ~= player or os.clock() > deadline
+
+	if tbl.seatPlayer[seat] ~= player then
+		if tbl.practice == player then
+			self:_endPractice(tbl)
+			self:_updateSign(tbl)
+		end
+		return nil
+	end
+	setJumpLocked(hum, true)
+	return tbl.center
+end
+
+-- Партия с ботом закончилась: поднимаем игрока, стол освободит _onSeat
+function TableService:releasePractice(player)
+	local tbl = self.seatedAt[player]
+	if tbl and tbl.practice == player then
+		self:unseat(player)
+	end
+end
+
+function TableService:_endPractice(tbl)
+	tbl.practice = nil
+	tbl.state = "idle"
+	for _, seat in tbl.seats do
+		seat.Disabled = false
 	end
 end
 
@@ -314,7 +421,9 @@ function TableService:_updateSign(tbl, countdown, word)
 		tbl.lastWord = word
 	end
 	local text = ("%d/%d"):format(#self:_seated(tbl), tbl.capacity)
-	if tbl.state == "playing" then
+	if tbl.practice then
+		text = "Жаттығу"
+	elseif tbl.state == "playing" then
 		text ..= "\n" .. (tbl.lastWord or "")
 	elseif countdown then
 		text ..= "\n" .. tostring(countdown)
@@ -375,7 +484,14 @@ function TableService:_onSeat(tbl, seat)
 
 	-- За стол нельзя: тот, кто в тренировочной партии, и тот, чей профиль ещё не загружен
 	-- (иначе награда за победу молча потеряется)
-	if new and ((self.gameOf[new] and self.gameOf[new] ~= tbl.game) or not DataService.isLoaded(new)) then
+	-- Стол тренировки держим за одним игроком, его партия с ботом столу не принадлежит
+	local foreign
+	if tbl.practice then
+		foreign = tbl.practice ~= new
+	else
+		foreign = self.gameOf[new] ~= nil and self.gameOf[new] ~= tbl.game
+	end
+	if new and (foreign or not DataService.isLoaded(new)) then
 		self:_standAside(tbl, seat, seat.Occupant)
 		if not DataService.isLoaded(new) then
 			self.remote:FireClient(new, { type = "notice", text = "Профиль жүктелуде, сәл күтіңіз" })
@@ -393,6 +509,9 @@ function TableService:_onSeat(tbl, seat)
 			if self.gameOf[old] == tbl.game then
 				self.gameOf[old] = nil
 			end
+		end
+		if tbl.practice == old then
+			self:_endPractice(tbl)
 		end
 		self.remote:FireClient(old, { type = "lobbyLeft" })
 		if not new then
