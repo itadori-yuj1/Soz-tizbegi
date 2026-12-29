@@ -31,7 +31,9 @@ local LOCK_TIMEOUT = 240 -- лок без обновления дольше эт
 local LOAD_WAIT = 25 -- сколько ждём освобождения лока на другом сервере (больше SAVE_WAIT_RELEASE + запись)
 local RETRY_DELAY = 3
 
-local store = DataStoreService:GetDataStore(STORE_NAME)
+-- В неопубликованном плейсе (локальный .rbxl) GetDataStore сам бросает ошибку. Без pcall модуль не
+-- загрузится, и вместе с ним упадёт весь сервер. При неудаче в store лежит текст ошибки (см. tryClaim).
+local storeOk, store = pcall(DataStoreService.GetDataStore, DataStoreService, STORE_NAME)
 local profiles = {} -- [Player] = { data = {...}, key = string, persist = bool, lost = bool, saving = bool, released = bool, releaseOk = bool? }
 local syncHandler = nil
 
@@ -69,6 +71,9 @@ end
 local function tryClaim(key)
 	local claimed, existing = false, nil
 	local ok, err = pcall(function()
+		if not storeOk then
+			error(store, 0) -- дальше решает load: в Studio играем без сохранения, на живом сервере кик
+		end
 		store:UpdateAsync(key, function(old)
 			local lock = old and old.lock
 			if lock and lock.jobId ~= game.JobId and os.time() - (lock.time or 0) < LOCK_TIMEOUT then
