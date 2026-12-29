@@ -30,11 +30,16 @@ local AUTOSAVE_SECONDS = 90
 local LOCK_TIMEOUT = 240 -- лок без обновления дольше этого = сервер упал, можно перехватить
 local LOAD_WAIT = 25 -- сколько ждём освобождения лока на другом сервере (больше SAVE_WAIT_RELEASE + запись)
 local RETRY_DELAY = 3
+local RELEASE_TRIES = 3 -- финальное сохранение: сколько раз пробуем записать
+local RELEASE_RETRY_DELAY = 2
 
 -- В неопубликованном плейсе (локальный .rbxl) GetDataStore сам бросает ошибку. Без pcall модуль не
 -- загрузится, и вместе с ним упадёт весь сервер. При неудаче в store лежит текст ошибки (см. tryClaim).
 local storeOk, store = pcall(DataStoreService.GetDataStore, DataStoreService, STORE_NAME)
 local profiles = {} -- [Player] = { data = {...}, key = string, persist = bool, lost = bool, saving = bool, released = bool, releaseOk = bool? }
+local releasing = {} -- [key] = true, пока идёт финальное сохранение
+local loading = 0 -- сколько загрузок профиля сейчас идёт
+local closing = false -- сервер закрывается
 local syncHandler = nil
 
 local function defaultData()
@@ -107,20 +112,48 @@ local function applyExisting(data, saved)
 	end
 end
 
+-- Игрок вышел, пока профиль загружался: снимаем свой лок, иначе следующий вход ждёт LOCK_TIMEOUT
+local function releaseClaim(key)
+	local ok, err = pcall(function()
+		store:UpdateAsync(key, function(old)
+			if not old or not old.lock or old.lock.jobId ~= game.JobId then
+				return nil
+			end
+			local new = table.clone(old)
+			new.lock = nil
+			return new
+		end)
+	end)
+	if not ok then
+		warn("[DataService] не удалось снять лок:", err)
+	end
+end
+
 function DataService.load(player)
 	local key = "p_" .. player.UserId
 	local deadline = os.clock() + LOAD_WAIT
 	local ok, err, claimed, existing
 
+	-- игрок вернулся на этот же сервер раньше, чем дописалось его финальное сохранение
+	while releasing[key] and os.clock() < deadline do
+		task.wait(0.1)
+	end
+
 	repeat
 		ok, err, claimed, existing = tryClaim(key)
-		if not ok or claimed then
+		if ok and claimed then
 			break
 		end
-		task.wait(RETRY_DELAY) -- лок держит другой сервер: возможно, игрок только что оттуда ушёл
-	until os.clock() > deadline or player.Parent == nil
+		if not ok and (not storeOk or RunService:IsStudio()) then
+			break -- повторять бессмысленно: плейс не опубликован или в Studio нет доступа к API
+		end
+		task.wait(RETRY_DELAY) -- сбой DataStore или лок держит другой сервер
+	until os.clock() > deadline or player.Parent == nil or closing
 
-	if player.Parent == nil then
+	if player.Parent == nil or closing then
+		if ok and claimed and (closing or not Players:GetPlayerByUserId(player.UserId)) then
+			releaseClaim(key)
+		end
 		return
 	end
 
@@ -190,6 +223,7 @@ function DataService.save(player, release)
 	end
 	if release then
 		entry.released = true -- с этого момента автосохранения не стартуют
+		releasing[entry.key] = true
 	end
 	if not waitUntil(function()
 		return not entry.saving
@@ -197,14 +231,25 @@ function DataService.save(player, release)
 		-- предыдущее сохранение зависло: не подтверждаем (покупка останется NotProcessedYet)
 		if release then
 			entry.releaseOk = false
+			releasing[entry.key] = nil
 		end
 		return false
 	end
 	entry.saving = true
 	local ok = writeProfile(player, entry, release == true)
+	if release then
+		for _ = 2, RELEASE_TRIES do
+			if ok or entry.lost or not entry.persist then
+				break
+			end
+			task.wait(RELEASE_RETRY_DELAY)
+			ok = writeProfile(player, entry, true)
+		end
+	end
 	entry.saving = false
 	if release then
 		entry.releaseOk = ok
+		releasing[entry.key] = nil
 	end
 	return ok
 end
@@ -309,12 +354,18 @@ function DataService.equip(player, packId)
 	return true
 end
 
+local function startLoad(player)
+	loading += 1
+	DataService.load(player)
+	loading -= 1
+end
+
 function DataService.init()
 	Players.PlayerAdded:Connect(function(player)
-		task.spawn(DataService.load, player)
+		task.spawn(startLoad, player)
 	end)
 	for _, player in Players:GetPlayers() do
-		task.spawn(DataService.load, player)
+		task.spawn(startLoad, player)
 	end
 
 	Players.PlayerRemoving:Connect(function(player)
@@ -324,6 +375,7 @@ function DataService.init()
 
 	-- Завершение сервера: сохраняем всех параллельно, но не дольше ~25 с (лимит BindToClose 30 с)
 	game:BindToClose(function()
+		closing = true -- незаконченные загрузки снимут свой лок сами, ждём их ниже
 		local pending = 0
 		for player in profiles do
 			pending += 1
@@ -333,7 +385,7 @@ function DataService.init()
 			end)
 		end
 		local started = os.clock()
-		while pending > 0 and os.clock() - started < 25 do
+		while (pending > 0 or loading > 0) and os.clock() - started < 25 do
 			task.wait(0.1)
 		end
 	end)
