@@ -7,7 +7,7 @@
 - `src/server/Dictionary.lua`: загрузка и индекс словаря
 - `src/server/BotAI.lua`: уровни бота (задержка + шанс не успеть)
 - `src/server/TableGame.lua`: партия: ходы, таймер, жизни, победа
-- `src/server/TableService.lua`: лобби: генерирует столы со стульями, отсчёт и запуск партии
+- `src/server/TableService.lua`: лобби: подключает столы из `Workspace.Lobby` (теги `LobbyTable`, `SeatSlot`), отсчёт и запуск партии
 - `src/server/DataService.lua`: профиль (монеты, купленные паки, выбранный пак) в DataStore
 - `src/server/ShopService.lua`: покупка пака за монеты / Robux (Developer Products), выбор пака
 - `src/server/Main.server.lua`: Remotes, режим тренировки
@@ -49,6 +49,6 @@
 ## Дальше
 
 1. Настоящий словарь (в идеале разбить файлы по первой букве) и `MIN_START_COUNT` ~ 30.
-2. Столы уже генерируются кодом (Workspace.SozLobby), позже заменить на нарисованные в Studio модели.
+2. Столы стоят в плейсе (`Workspace.Lobby`, хранятся в `.rbxl`, не в git): заменить примитивы на красивые модели. Без них столы строит код (`Workspace.SozLobby`).
 3. Проверить UI на телефоне (шрифт, размеры кнопок), добавить звук тик-так и анимации.
 4. Рейтинг и DataStore (только после стабильного ядра).

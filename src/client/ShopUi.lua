@@ -135,6 +135,9 @@ function ShopUi:_render()
 	self._coins.Text = profile and ("Монеталар: %d"):format(profile.coins) or "Жүктелуде..."
 
 	for i, pack in KeySoundsConfig.Packs do
+		if not KeySoundsConfig.isAvailable(pack) then
+			continue
+		end
 		local owned = profile ~= nil and profile.owned[pack.Id] == true
 		local equipped = profile ~= nil and profile.equipped == pack.Id
 		local card = make("Frame", {
