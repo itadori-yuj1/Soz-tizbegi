@@ -19,6 +19,11 @@ local DataService = require(script.Parent.DataService)
 local TAG_TABLE = "LobbyTable"
 local TAG_SEAT = "SeatSlot"
 
+-- Куда ставить игрока, который встал со стула (см. exitCFrame)
+local EXIT_DISTANCE = 3.5 -- от стула: дальше спинки и дальше касания Seat
+local EXIT_CHECKS = 4 -- сколько раз проверить, что игрок не остался на стуле (раз в 0.25 с)
+local EXIT_ANGLES = { 0, 45, -45, 90, -90 } -- 0 = прямо от стола, за спинку; остальные запасные
+
 local TableService = {}
 TableService.__index = TableService
 
@@ -57,6 +62,43 @@ local function playerFromSeat(seat)
 		return nil
 	end
 	return Players:GetPlayerFromCharacter(hum.Parent)
+end
+
+-- Свободное место рядом со стулом: под ним неподвижный пол примерно на уровне стула,
+-- а в рост персонажа нет ничего твёрдого. nil, если такого места нет.
+local function exitCFrame(seat, center, hum, root)
+	local flat = Vector3.new(1, 0, 1)
+	local away = (seat.Position - center) * flat
+	away = away.Magnitude > 0.1 and away.Unit or -seat.CFrame.LookVector
+
+	-- высота центра HumanoidRootPart над полом (у R6 HipHeight = 0, ноги считаем отдельно)
+	local height = hum.HipHeight + root.Size.Y / 2
+	local leg = hum.RigType == Enum.HumanoidRigType.R6 and hum.Parent:FindFirstChild("Left Leg")
+	if leg then
+		height += leg.Size.Y
+	end
+
+	local ray = RaycastParams.new()
+	ray.FilterDescendantsInstances = { hum.Parent }
+	ray.RespectCanCollide = true
+	local overlap = OverlapParams.new()
+	overlap.FilterDescendantsInstances = { hum.Parent }
+	overlap.RespectCanCollide = true
+	overlap.MaxParts = 1
+	local body = Vector3.new(3, height + 1.5, 3)
+
+	for _, angle in EXIT_ANGLES do
+		local spot = seat.Position + CFrame.Angles(0, math.rad(angle), 0) * away * EXIT_DISTANCE
+		local floor = workspace:Raycast(spot + Vector3.new(0, 4, 0), Vector3.new(0, -10, 0), ray)
+		if floor and floor.Instance.Anchored and floor.Normal.Y > 0.7 and floor.Position.Y < seat.Position.Y + 1 then
+			local feet = floor.Position + Vector3.new(0, 0.3, 0) -- зазор, чтобы сам пол не считался помехой
+			if #workspace:GetPartBoundsInBox(CFrame.new(feet + Vector3.new(0, body.Y / 2, 0)), body, overlap) == 0 then
+				local pos = floor.Position + Vector3.new(0, height + 0.1, 0)
+				return CFrame.lookAt(pos, Vector3.new(center.X, pos.Y, center.Z))
+			end
+		end
+	end
+	return nil
 end
 
 function TableService.new(dict, remote, gameOf)
@@ -280,6 +322,50 @@ function TableService:_updateSign(tbl, countdown, word)
 	tbl.label.Text = text
 end
 
+-- Игрок встал: ставим его рядом со стулом. Иначе он остаётся стоять на Seat, и через
+-- несколько секунд первое же движение сажает его обратно. Стул на это время выключен.
+function TableService:_standAside(tbl, seat, hum)
+	-- Занятый стул выключать нельзя: движок снимет крепление, но Humanoid.SeatPart останется прежним
+	local function close()
+		if not seat.Occupant then
+			seat.Disabled = true
+		end
+	end
+	close()
+	task.spawn(function()
+		if hum then
+			-- Ждём, пока движок снимет SeatWeld: двигать приваренного к стулу персонажа нельзя.
+			-- Sit = false повторяем: в том же кадре, в котором игрок сел, движок его игнорирует.
+			local deadline = os.clock() + 1
+			while (seat.Occupant == hum or hum.SeatPart == seat) and os.clock() < deadline do
+				hum.Sit = false
+				task.wait()
+			end
+			close()
+
+			-- Физикой персонажа владеет клиент: при задержке сети он может вернуть старую позицию,
+			-- поэтому проверяем несколько раз и переставляем, только если игрок всё ещё на стуле.
+			for _ = 1, EXIT_CHECKS do
+				local root = hum.RootPart
+				if not root or hum.Health <= 0 or hum.SeatPart or not hum:IsDescendantOf(workspace) then
+					break
+				end
+				if ((root.Position - seat.Position) * Vector3.new(1, 0, 1)).Magnitude < 2 then
+					local cf = exitCFrame(seat, tbl.center, hum, root)
+					if not cf then
+						break
+					end
+					root.CFrame = cf
+					root.AssemblyLinearVelocity = Vector3.zero
+				end
+				task.wait(0.25)
+			end
+		end
+		-- во время партии пустые места закрыты, их откроет onEnd
+		seat.Disabled = tbl.state == "playing" and not tbl.seatPlayer[seat]
+	end)
+end
+
 function TableService:_onSeat(tbl, seat)
 	local old = tbl.seatPlayer[seat]
 	local new = playerFromSeat(seat)
@@ -290,10 +376,7 @@ function TableService:_onSeat(tbl, seat)
 	-- За стол нельзя: тот, кто в тренировочной партии, и тот, чей профиль ещё не загружен
 	-- (иначе награда за победу молча потеряется)
 	if new and ((self.gameOf[new] and self.gameOf[new] ~= tbl.game) or not DataService.isLoaded(new)) then
-		local hum = seat.Occupant
-		if hum then
-			hum.Sit = false
-		end
+		self:_standAside(tbl, seat, seat.Occupant)
 		if not DataService.isLoaded(new) then
 			self.remote:FireClient(new, { type = "notice", text = "Профиль жүктелуде, сәл күтіңіз" })
 		end
@@ -312,6 +395,9 @@ function TableService:_onSeat(tbl, seat)
 			end
 		end
 		self.remote:FireClient(old, { type = "lobbyLeft" })
+		if not new then
+			self:_standAside(tbl, seat, humanoidOf(old))
+		end
 	end
 	if new then
 		self.seatedAt[new] = tbl
