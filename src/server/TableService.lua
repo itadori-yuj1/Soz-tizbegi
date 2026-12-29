@@ -1,16 +1,23 @@
--- Лобби со столами. Генерирует столы со стульями в Workspace.SozLobby.
+-- Лобби со столами. Столы стоят в плейсе (Workspace.Lobby) и помечены тегами CollectionService:
+--   * модель стола: тег LobbyTable, атрибут Mode (режим, пока только "chain" и ни на что не влияет);
+--   * каждый Seat стола: тег SeatSlot, атрибут Slot (номер места, 1..N). Число мест = число таких Seat;
+--   * центр стола (для камеры) = pivot модели, он должен быть на уровне пола.
+-- Если в Workspace нет ни одного LobbyTable, столы строятся кодом по Config.LOBBY_LAYOUT
+-- в Workspace.SozLobby. Работает только один из двух путей, поэтому дублей не бывает.
+--
 -- Правила старта: >= 2 игроков за столом -> отсчёт (3 с, если стол полный; иначе 8 с).
 -- Любое изменение состава перезапускает отсчёт. Во время партии пустые места закрыты.
---
--- Позже столы можно нарисовать вручную в Studio: достаточно модели с Seat'ами и
--- заменить _buildTable на разбор готовых моделей.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local TableGame = require(script.Parent.TableGame)
 local DataService = require(script.Parent.DataService)
+
+local TAG_TABLE = "LobbyTable"
+local TAG_SEAT = "SeatSlot"
 
 local TableService = {}
 TableService.__index = TableService
@@ -86,7 +93,49 @@ end
 
 -- ===== построение лобби =====
 
+-- Табличка «сидит/мест» над столом. Возвращает TextLabel.
+local function makeSign(model, center)
+	local signPart = Instance.new("Part")
+	signPart.Name = "Sign"
+	signPart.Size = Vector3.new(1, 1, 1)
+	signPart.CFrame = CFrame.new(center + Vector3.new(0, 9, 0))
+	signPart.Anchored = true
+	signPart.Transparency = 1
+	signPart.CanCollide = false
+	signPart.Parent = model
+	local gui = Instance.new("BillboardGui")
+	gui.Size = UDim2.fromScale(10, 3)
+	gui.AlwaysOnTop = true
+	gui.MaxDistance = 90
+	gui.Parent = signPart
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+	label.BackgroundTransparency = 0.25
+	label.TextColor3 = Color3.fromRGB(255, 200, 60)
+	label.Font = Enum.Font.Arimo
+	label.TextScaled = true
+	label.Parent = gui
+	return label
+end
+
 function TableService:_build()
+	local models = {}
+	for _, model in CollectionService:GetTagged(TAG_TABLE) do
+		if model:IsDescendantOf(workspace) then
+			models[#models + 1] = model
+		end
+	end
+	if #models > 0 then
+		table.sort(models, function(a, b)
+			return a.Name < b.Name
+		end)
+		for _, model in models do
+			self:_adoptTable(model)
+		end
+		return
+	end
+
 	local folder = Instance.new("Folder")
 	folder.Name = "SozLobby"
 	folder.Parent = workspace
@@ -97,6 +146,40 @@ function TableService:_build()
 		local center = Vector3.new((col - 1) * 26, 0, -40 - row * 26)
 		self:_buildTable(i, capacity, center, folder)
 	end
+end
+
+-- Подключает стол, поставленный в Studio. Ничего не создаёт, кроме таблички, если её нет в модели.
+function TableService:_adoptTable(model)
+	if not model:IsA("Model") then
+		warn(("[TableService] %s: тег %s должен стоять на Model, стол пропущен"):format(model:GetFullName(), TAG_TABLE))
+		return
+	end
+	local seats = {}
+	for _, d in model:GetDescendants() do
+		if d:IsA("Seat") then
+			if CollectionService:HasTag(d, TAG_SEAT) then
+				seats[#seats + 1] = d
+			else
+				warn(("[TableService] %s: у стула нет тега %s, он не участвует в игре"):format(d:GetFullName(), TAG_SEAT))
+			end
+		end
+	end
+	if #seats < 2 then
+		warn(("[TableService] %s: нужно минимум 2 места, найдено %d, стол пропущен"):format(model:GetFullName(), #seats))
+		return
+	end
+	table.sort(seats, function(a, b)
+		local sa, sb = tonumber(a:GetAttribute("Slot")) or math.huge, tonumber(b:GetAttribute("Slot")) or math.huge
+		if sa ~= sb then
+			return sa < sb
+		end
+		return a.Name < b.Name
+	end)
+
+	local center = model:GetPivot().Position
+	local gui = model:FindFirstChildWhichIsA("BillboardGui", true)
+	local label = gui and gui:FindFirstChildWhichIsA("TextLabel", true) or makeSign(model, center)
+	self:_register(#self.tables + 1, seats, label, center)
 end
 
 function TableService:_buildTable(index, capacity, center, folder)
@@ -138,27 +221,14 @@ function TableService:_buildTable(index, capacity, center, folder)
 		seats[k] = seat
 	end
 
-	-- Табличка над столом
-	local signPart = part("Sign", Vector3.new(1, 1, 1), CFrame.new(center + Vector3.new(0, 9, 0)), Color3.new(1, 1, 1))
-	signPart.Transparency = 1
-	signPart.CanCollide = false
-	local gui = Instance.new("BillboardGui")
-	gui.Size = UDim2.fromScale(10, 3)
-	gui.AlwaysOnTop = true
-	gui.MaxDistance = 90
-	gui.Parent = signPart
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-	label.BackgroundTransparency = 0.25
-	label.TextColor3 = Color3.fromRGB(255, 200, 60)
-	label.Font = Enum.Font.Arimo
-	label.TextScaled = true
-	label.Parent = gui
+	self:_register(index, seats, makeSign(model, center), center)
+end
 
+-- Общая часть для готовых и сгенерированных столов: состояние стола и подписка на стулья
+function TableService:_register(index, seats, label, center)
 	local tbl = {
 		index = index,
-		capacity = capacity,
+		capacity = #seats,
 		seats = seats,
 		seatPlayer = {}, -- [Seat] = Player
 		state = "idle", -- idle | countdown | playing
