@@ -279,6 +279,10 @@ tableState.OnClientEvent:Connect(function(p)
 		keyboard:setEnabled(p.whoId == player.UserId)
 	elseif p.type == "notice" then
 		hud:setBanner(p.text)
+		if mode == "practice" and not inGame then
+			mode = nil -- сервер отказал в тренировке: возвращаем кнопки лобби
+			refreshLobbyUi()
+		end
 		task.delay(2.5, function()
 			if not inGame then
 				hud:setBanner(nil)
