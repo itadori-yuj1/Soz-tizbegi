@@ -88,4 +88,10 @@ function KeySoundsConfig.get(id: string): Pack?
 	return byId[id]
 end
 
+-- Пак можно показывать и продавать, только если у него есть звук клавиш: иначе игрок купит тишину.
+-- Заполнишь KeySoundId, и пак сам появится в магазине.
+function KeySoundsConfig.isAvailable(pack: Pack): boolean
+	return pack.KeySoundId ~= ""
+end
+
 return KeySoundsConfig

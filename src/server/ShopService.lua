@@ -28,7 +28,7 @@ function ShopService.init(remotes)
 			return
 		end
 		local pack = KeySoundsConfig.get(packId)
-		if not pack or DataService.owns(player, packId) then
+		if not pack or not KeySoundsConfig.isAvailable(pack) or DataService.owns(player, packId) then
 			return
 		end
 		if currency == "coins" then
