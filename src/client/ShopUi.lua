@@ -1,123 +1,101 @@
--- Магазин звуковых паков (экран на весь экран): список паков с кнопками
--- «Тыңдау» (прослушать), «Сатып алу» (купить за монеты), R$ (за Robux), «Таңдау» (выбрать).
+-- Магазин звуковых паков (окно): список паков с кнопками
+-- «Тыңдау» (прослушать), «N мон.» (купить за монеты), R$ (за Robux), «Таңдау» (выбрать).
+-- Узкое окно: в карточке название сверху, кнопки под ним. Телефон горизонтально и ПК: всё в одну строку.
 -- Сам ничего не покупает: вызывает колбэки, а решения принимает сервер.
 
 local KeySoundsConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("KeySoundsConfig"))
+local StudKit = require(script.Parent.StudKit)
 
 local ShopUi = {}
 ShopUi.__index = ShopUi
 
-local FONT = Enum.Font.Arimo
-local WHITE = Color3.new(1, 1, 1)
-local GOLD = Color3.fromRGB(255, 200, 60)
-local BLUE = Color3.fromRGB(50, 110, 200)
-local GREEN = Color3.fromRGB(60, 160, 100)
-local GREY = Color3.fromRGB(90, 92, 104)
+local make = StudKit.make
 
-local function make(class, props, parent)
-	local inst = Instance.new(class)
-	for k, v in props do
-		inst[k] = v
-	end
-	inst.Parent = parent
-	return inst
-end
-
-local function corner(parent, radius)
-	return make("UICorner", { CornerRadius = UDim.new(radius or 0.2, 0) }, parent)
-end
+local MARGIN = 8
+local MAX_W, MAX_H = 662, 640
+local PAD = 12 -- отступ внутри окна и карточки
+local BUTTON_H, BUTTON_GAP = 46, 8
+local MAX_BUTTON_W = 132
 
 -- callbacks: { buyCoins(id), buyRobux(id), equip(id), preview(id) }
-function ShopUi.new(gui, callbacks)
-	return setmetatable({ _gui = gui, _cb = callbacks, _profile = nil, _overlay = nil, _list = nil, _coins = nil }, ShopUi)
+function ShopUi.new(canvas, callbacks)
+	return setmetatable({ _canvas = canvas, _cb = callbacks, _profile = nil, _metrics = nil, _window = nil, _list = nil, _coins = nil }, ShopUi)
 end
 
 function ShopUi:setProfile(profile)
 	self._profile = profile
-	if self._overlay then
+	if self._window then
 		self:_render()
 	end
 end
 
 function ShopUi:isOpen()
-	return self._overlay ~= nil
+	return self._window ~= nil
 end
 
 function ShopUi:close()
-	if self._overlay then
-		self._overlay:Destroy()
-		self._overlay, self._list, self._coins = nil, nil, nil
+	if self._window then
+		self._window.root:Destroy()
+		self._window, self._list, self._coins = nil, nil, nil
+	end
+end
+
+-- Экран изменился: окно зависит от размера, поэтому открытое собирается заново
+function ShopUi:layout(m)
+	self._metrics = m
+	if self._window then
+		self:open()
 	end
 end
 
 function ShopUi:open()
 	self:close()
-	local o = make("Frame", { Name = "Shop", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.fromRGB(24, 26, 38), ZIndex = 5 }, self._gui)
-	self._overlay = o
+	local m = self._metrics
+	local win = StudKit.window(self._canvas, {
+		Name = "Shop",
+		W = math.min(m.W - MARGIN * 2, MAX_W),
+		H = math.min(m.H - MARGIN * 2, MAX_H),
+		Title = "Дүкен",
+		Theme = "yellow",
+		ZIndex = 20,
+		OnClose = function()
+			self:close()
+		end,
+	})
+	self._window = win
 
-	make("TextLabel", {
-		Position = UDim2.fromScale(0.03, 0.03),
-		Size = UDim2.fromScale(0.4, 0.09),
-		BackgroundTransparency = 1,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = GOLD,
-		Font = FONT,
-		TextScaled = true,
-		Text = "Дүкен",
-		ZIndex = 6,
-	}, o)
-	self._coins = make("TextLabel", {
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(0.78, 0.04),
-		Size = UDim2.fromScale(0.34, 0.07),
-		BackgroundTransparency = 1,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		TextColor3 = WHITE,
-		Font = FONT,
-		TextScaled = true,
-		Text = "",
-		ZIndex = 6,
-	}, o)
-	local close = make("TextButton", {
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(0.98, 0.03),
-		Size = UDim2.fromScale(0.17, 0.09),
-		BackgroundColor3 = Color3.fromRGB(150, 60, 60),
-		TextColor3 = WHITE,
-		Font = FONT,
-		TextScaled = true,
-		Text = "Жабу",
-		ZIndex = 6,
-	}, o)
-	corner(close, 0.2)
-	close.Activated:Connect(function()
-		self:close()
-	end)
-
-	make("TextLabel", {
-		Position = UDim2.fromScale(0.03, 0.12),
-		Size = UDim2.fromScale(0.94, 0.05),
-		BackgroundTransparency = 1,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		TextColor3 = Color3.fromRGB(180, 184, 200),
-		Font = FONT,
-		TextScaled = true,
+	StudKit.text(win.body, {
+		Name = "Subtitle",
 		Text = "Пернетақта дыбыстары",
-		ZIndex = 6,
-	}, o)
+		Color = StudKit.COLORS.muted,
+		Max = 18,
+		AlignX = Enum.TextXAlignment.Left,
+		Position = UDim2.fromOffset(PAD, 18),
+		Size = UDim2.fromOffset(win.W - PAD * 3 - 124, 24),
+	})
+	local pill, count = StudKit.coinPill(win.body, {})
+	StudKit.place(pill, win.W - PAD - 124, 10, 124, 40)
+	self._coins = count
 
 	self._list = make("ScrollingFrame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.19),
-		Size = UDim2.fromScale(0.96, 0.78),
+		Name = "List",
+		Position = UDim2.fromOffset(PAD, 62),
+		Size = UDim2.fromOffset(win.W - PAD * 2, win.H - 62 - PAD),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 6,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		CanvasSize = UDim2.new(),
-		ZIndex = 6,
-	}, o)
-	make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, self._list)
+	}, win.body)
+	make("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, self._list)
+	-- место под обводку карточек и полосу прокрутки
+	make("UIPadding", {
+		PaddingTop = UDim.new(0, 3),
+		PaddingBottom = UDim.new(0, 3),
+		PaddingLeft = UDim.new(0, 3),
+		PaddingRight = UDim.new(0, 10),
+	}, self._list)
 
 	self:_render()
 end
@@ -132,83 +110,65 @@ function ShopUi:_render()
 		end
 	end
 	local profile = self._profile
-	self._coins.Text = profile and ("Монеталар: %d"):format(profile.coins) or "Жүктелуде..."
+	self._coins.Text = profile and ("%d"):format(profile.coins) or "..." -- «...» пока профиль грузится
 
+	local portrait = self._metrics.portrait
+	local cardW = self._window.W - PAD * 2 - 13
 	for i, pack in KeySoundsConfig.Packs do
 		if not KeySoundsConfig.isAvailable(pack) then
 			continue
 		end
 		local owned = profile ~= nil and profile.owned[pack.Id] == true
 		local equipped = profile ~= nil and profile.equipped == pack.Id
-		local card = make("Frame", {
-			Size = UDim2.new(1, -10, 0, 78),
-			LayoutOrder = i,
-			BackgroundColor3 = Color3.fromRGB(50, 54, 72),
-			ZIndex = 6,
-		}, self._list)
-		corner(card, 0.15)
-		make("TextLabel", {
-			Position = UDim2.fromScale(0.02, 0.08),
-			Size = UDim2.fromScale(0.36, 0.84),
-			BackgroundTransparency = 1,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextColor3 = WHITE,
-			Font = FONT,
-			TextScaled = true,
-			Text = pack.Name,
-			ZIndex = 7,
-		}, card)
 
-		local row = make("Frame", {
-			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.fromScale(0.99, 0.5),
-			Size = UDim2.fromScale(0.6, 0.76),
-			BackgroundTransparency = 1,
-			ZIndex = 7,
-		}, card)
-		make("UIListLayout", {
-			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Right,
-			Padding = UDim.new(0.02, 0),
-		}, row)
-
-		local function button(text, color, cb)
-			local b = make("TextButton", {
-				Size = UDim2.fromScale(0.31, 1),
-				BackgroundColor3 = color,
-				TextColor3 = WHITE,
-				Font = FONT,
-				TextScaled = true,
-				Text = text,
-				ZIndex = 8,
-			}, row)
-			corner(b, 0.2)
-			if cb then
-				b.Activated:Connect(cb)
-			end
-			return b
-		end
-
-		button("Тыңдау", GREY, function()
+		-- { подпись, тема, действие }
+		local buttons = { { "Тыңдау", "gray", function()
 			self._cb.preview(pack.Id)
-		end)
-
+		end } }
 		if equipped then
-			button("Таңдалған", GREEN, nil)
+			table.insert(buttons, { "Таңдалған", "green" })
 		elseif owned then
-			button("Таңдау", BLUE, function()
+			table.insert(buttons, { "Таңдау", "blue", function()
 				self._cb.equip(pack.Id)
-			end)
+			end })
 		else
 			local canAfford = profile ~= nil and profile.coins >= pack.Price
-			button(("%d мон."):format(pack.Price), canAfford and GOLD or GREY, function()
+			table.insert(buttons, { ("%d мон."):format(pack.Price), canAfford and "yellow" or "gray", function()
 				self._cb.buyCoins(pack.Id)
-			end)
+			end })
 			if pack.ProductId > 0 then
-				button("R$", Color3.fromRGB(0, 150, 90), function()
+				table.insert(buttons, { "R$", "green", function()
 					self._cb.buyRobux(pack.Id)
-				end)
+				end })
 			end
+		end
+
+		local n = #buttons
+		local card = StudKit.inset(self._list, { Name = "Card_" .. pack.Id, LayoutOrder = i, Color = Color3.fromRGB(34, 44, 56) })
+		local buttonW, buttonsX, buttonsY, nameW
+		if portrait then
+			buttonW = (cardW - PAD * 2 - (n - 1) * BUTTON_GAP) / n
+			buttonsX, buttonsY = PAD, 46
+			nameW = cardW - PAD * 2
+			card.Size = UDim2.fromOffset(cardW, 46 + BUTTON_H + PAD)
+		else
+			buttonW = math.min(MAX_BUTTON_W, (cardW * 0.62 - (n - 1) * BUTTON_GAP) / n)
+			buttonsX, buttonsY = cardW - PAD - n * buttonW - (n - 1) * BUTTON_GAP, 14
+			nameW = buttonsX - PAD * 2
+			card.Size = UDim2.fromOffset(cardW, BUTTON_H + 28)
+		end
+		StudKit.text(card, {
+			Name = "PackName",
+			Text = pack.Name,
+			Max = 20,
+			AlignX = Enum.TextXAlignment.Left,
+			Position = UDim2.fromOffset(PAD, portrait and 12 or 20),
+			Size = UDim2.fromOffset(nameW, portrait and 26 or 34),
+			ZIndex = 2,
+		})
+		for k, b in buttons do
+			local btn = StudKit.button(card, { Name = "Action" .. k, Text = b[1], Theme = b[2], Max = 19, ZIndex = 2, OnActivated = b[3] })
+			StudKit.place(btn, buttonsX + (k - 1) * (buttonW + BUTTON_GAP), buttonsY, buttonW, BUTTON_H)
 		end
 	end
 end

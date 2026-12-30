@@ -11,6 +11,9 @@ local MatchHud = require(script.Parent.MatchHud)
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
 local TableCamera = require(script.Parent.TableCamera)
 local ShopUi = require(script.Parent.ShopUi)
+local StudKit = require(script.Parent.StudKit)
+local LobbyBar = require(script.Parent.LobbyBar)
+local TableSigns = require(script.Parent.TableSigns)
 
 local player = Players.LocalPlayer
 local remotes = ReplicatedStorage:WaitForChild("SozRemotes")
@@ -27,12 +30,15 @@ local requestState = remotes:WaitForChild("RequestState")
 local gui = Instance.new("ScreenGui")
 gui.Name = "SozTizbegi"
 gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = false -- интерфейс начинается под топбаром Roblox
+gui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets -- не под топбаром, вырезом камеры и полоской «домой»
+gui.ClipToDeviceSafeArea = false -- фон окон и клавиатуры может заходить в поля, кнопки — нет
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling -- слои холста: HUD 1, клавиатура 2, лобби 3, окна 10, баннер 15, магазин 20
+gui.DisplayOrder = 5 -- выше TouchGui (0): иначе джойстик и прыжок рисуются поверх окон магазина и меню
 gui.Parent = player:WaitForChild("PlayerGui")
 
--- Игра свёрстана под портрет: без этого телефон повернёт экран и раскладка развалится.
--- То же стоит выставить в Studio: StarterGui -> ScreenOrientation = Portrait.
-player.PlayerGui.ScreenOrientation = Enum.ScreenOrientation.Portrait
+-- На телефоне играют горизонтально, в любую из двух сторон.
+-- То же стоит выставить в Studio: StarterGui -> ScreenOrientation = LandscapeSensor.
+player.PlayerGui.ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor
 
 -- Окружение матча: на время партии убираем сенсорные кнопки Roblox (прыжок лежит под клавиатурой),
 -- запрещаем прыжок (встать со стула = выйти из матча) и прячем окно чата (перекрывает строку хода).
@@ -59,8 +65,9 @@ local function setMatchChrome(inMatch)
 	end)
 end
 
-local hud = MatchHud.new(gui)
-local keyboard = Keyboard.new(gui, { showDisplay = false }) -- ввод показывает MatchHud
+local screen = StudKit.screen(gui)
+local hud = MatchHud.new(screen.canvas)
+local keyboard = Keyboard.new(screen.canvas) -- ввод показывает MatchHud
 keyboard.frame.Visible = false
 keyboard.Changed:Connect(function(text)
 	hud:setInput(text)
@@ -90,47 +97,18 @@ end
 local mode = nil
 local lastLevel = "easy"
 local inGame = false
-local practiceButton, shopButton, coinsLabel
+local lobbyBar, shop
+local LOBBY_BANNER_TOP = 8 -- в лобби баннер стоит под полосой кнопок Roblox, а не в ней
 
 local function refreshLobbyUi()
 	local inLobby = (mode == nil) and not inGame
-	practiceButton.Visible = inLobby
-	shopButton.Visible = inLobby
-	coinsLabel.Visible = inLobby
+	lobbyBar:setVisible(inLobby)
+	hud:setBannerTop(inLobby and LOBBY_BANNER_TOP or nil)
+	TableSigns.setHidden(inGame)
 end
-
-local function lobbyButton(text, xScale, color)
-	local b = Instance.new("TextButton")
-	b.AnchorPoint = Vector2.new(1, 0)
-	b.Position = UDim2.fromScale(xScale, 0.02)
-	b.Size = UDim2.fromScale(0.18, 0.09)
-	b.BackgroundColor3 = color
-	b.TextColor3 = Color3.new(1, 1, 1)
-	b.Font = Enum.Font.Arimo
-	b.TextScaled = true
-	b.Text = text
-	b.Parent = gui
-	Instance.new("UICorner").Parent = b
-	return b
-end
-
-practiceButton = lobbyButton("Жаттығу", 0.98, Color3.fromRGB(50, 110, 200))
-shopButton = lobbyButton("Дүкен", 0.79, Color3.fromRGB(200, 150, 40))
-
-coinsLabel = Instance.new("TextLabel")
-coinsLabel.Position = UDim2.fromScale(0.02, 0.02)
-coinsLabel.Size = UDim2.fromScale(0.26, 0.07)
-coinsLabel.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-coinsLabel.BackgroundTransparency = 0.25
-coinsLabel.TextColor3 = Color3.fromRGB(255, 200, 60)
-coinsLabel.Font = Enum.Font.Arimo
-coinsLabel.TextScaled = true
-coinsLabel.Text = "Монета: 0"
-coinsLabel.Parent = gui
-Instance.new("UICorner").Parent = coinsLabel
 
 -- Магазин: клиент только просит, сервер решает
-local shop = ShopUi.new(gui, {
+shop = ShopUi.new(screen.canvas, {
 	buyCoins = function(id)
 		buyPack:FireServer(id, "coins")
 	end,
@@ -144,14 +122,11 @@ local shop = ShopUi.new(gui, {
 		KeySoundPlayer.Preview(id)
 	end,
 })
-shopButton.Activated:Connect(function()
-	shop:open()
-end)
 
 profileUpdate.OnClientEvent:Connect(function(profile)
 	shop:setProfile(profile)
 	KeySoundPlayer.SetPack(profile.equipped)
-	coinsLabel.Text = ("Монета: %d"):format(profile.coins)
+	lobbyBar:setCoins(profile.coins)
 end)
 
 local function backToLobby()
@@ -177,11 +152,32 @@ local function startPractice(level)
 	joinPractice:FireServer(level, 1)
 end
 
-practiceButton.Activated:Connect(function()
-	hud:showMenu(startPractice, function()
-		hud:hideOverlay()
-	end)
+-- Таблички столов держатся правее блока лобби, развёрнутого или свёрнутого
+local function updateSignsArea()
+	TableSigns.setSafeArea(GuiService:GetGuiInset().Y, gui.AbsolutePosition.X + lobbyBar.right * screen.metrics.scale)
+end
+
+lobbyBar = LobbyBar.new(screen.canvas, {
+	onToggled = updateSignsArea,
+	onPractice = function()
+		hud:showMenu(startPractice, function()
+			hud:hideOverlay()
+		end)
+	end,
+	onShop = function()
+		shop:open()
+	end,
+})
+
+-- Единственное место, где считается раскладка: сразу и при каждом изменении экрана
+screen.onLayout(function(m)
+	lobbyBar:layout(m)
+	shop:layout(m)
+	hud:layout(m, keyboard:layout(m)) -- поле ввода отсчитывается от верха клавиатуры
+	refreshLobbyUi()
+	updateSignsArea()
 end)
+TableSigns.start()
 
 -- «Шығу»: встать из-за стола / выйти из тренировки
 hud:setLeaveHandler(function()
@@ -326,8 +322,8 @@ tableState.OnClientEvent:Connect(function(p)
 		}
 		if mode == "practice" then
 			info.buttons = {
-				{ text = "Қайта ойнау", color = Color3.fromRGB(50, 110, 200), cb = function() startPractice(lastLevel) end },
-				{ text = "Мәзір", color = Color3.fromRGB(70, 74, 92), cb = backToLobby },
+				{ text = "Қайта ойнау", theme = "green", cb = function() startPractice(lastLevel) end },
+				{ text = "Мәзір", theme = "gray", cb = backToLobby },
 			}
 		else
 			info.nextIn = p.nextIn -- за столом следующая партия стартует сама

@@ -1,10 +1,14 @@
--- Экранная казахская клавиатура. Не использует системную: никаких автозамен и проблем с раскладкой.
+-- Экранная казахская клавиатура. Не использует системную: никаких автозамен и проблем с раскладкой,
+-- и системная клавиатура телефона никогда не закрывает поле ввода.
+-- Набранное слово показывает MatchHud (событие Changed).
 -- Использование:
---   local kb = Keyboard.new(screenGui)
+--   local kb = Keyboard.new(canvas)
 --   kb.Submitted:Connect(function(text) ... end)
 --   kb:setEnabled(false) -- когда не твой ход
+--   local top = kb:layout(metrics) -- верхний край клавиатуры, от него считается поле ввода
 
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
+local StudKit = require(script.Parent.StudKit)
 
 local Keyboard = {}
 Keyboard.__index = Keyboard
@@ -16,22 +20,57 @@ local ROWS = {
 	{ "ф", "ы", "в", "а", "п", "р", "о", "л", "д", "ж", "э" },
 	{ "я", "ч", "с", "м", "и", "т", "ь", "б", "ю" },
 }
-local KAZAKH_ONLY = { ["ә"] = true, ["і"] = true, ["ң"] = true, ["ғ"] = true, ["ү"] = true, ["ұ"] = true, ["қ"] = true, ["ө"] = true, ["һ"] = true }
+local KAZAKH_ROW = 1
 
 local MAX_LEN = 24
--- Arimo имеет широкое покрытие Unicode. ПРОВЕРЬ на устройстве, что ә ғ қ ң ө ұ ү һ і отображаются.
-local FONT = Enum.Font.Arimo
 
-local COLOR_KEY = Color3.fromRGB(70, 74, 92)
-local COLOR_KAZAKH = Color3.fromRGB(46, 120, 96)
-local COLOR_ACTION = Color3.fromRGB(190, 70, 70)
-local COLOR_SEND = Color3.fromRGB(50, 110, 200)
+-- Сетка (docs/MATCH_SCREEN_UI.md, раздел 4): 12 колонок, клавиши одной ширины во всех рядах, размеры в px холста
+-- На горизонтальном телефоне рядов 4, а не 5: «Өшіру» и «Жіберу» стоят справа в первом и последнем ряду.
+local COLUMNS = 12
+local MAX_WIDTH = 760 -- на мониторе клавиатура не растягивается на весь экран
+local PAD, GAP = 5, 4
+local ROOMY = { row = 5, top = 7, bottom = 8 } -- отступы по вертикали
+local TIGHT = { row = 4, top = 5, bottom = 5 } -- телефон горизонтально
+local KEY_H_PORTRAIT, KEY_H_LANDSCAPE = 48, 44
+local COMPACT_KEY_MIN, COMPACT_KEY_MAX = 38, 46
+Keyboard.COMPACT_TOP = 126 -- px холста над клавиатурой, которые нужны экрану партии (MatchHud)
+local BLEED = 80 -- фон продолжается ниже холста: под полоской «домой» нет щели
 
--- opts.showDisplay = false: не рисовать своё поле ввода (его показывает MatchHud)
-function Keyboard.new(parent, opts)
+local make = StudKit.make
+
+-- Клавиша: прозрачная кнопка на всю ячейку (зазоры тоже нажимаются) и видимая часть внутри неё
+local function makeKey(parent, text, theme, big)
+	local hit = make("TextButton", { Name = "Key_" .. text, BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, parent)
+	local lip = make("Frame", { Name = "Lip", BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0 }, hit)
+	StudKit.corner(lip, 5)
+	StudKit.gradient(lip, theme.lip)
+	local face = make("Frame", {
+		Name = "Face",
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 1, -4),
+	}, lip)
+	StudKit.corner(face, 5)
+	StudKit.gradient(face, theme.face)
+	local label = StudKit.text(face, {
+		Text = text,
+		Max = big and 22 or 24,
+		Stroke = theme.text,
+		Thickness = 1.5,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.new(1, big and -12 or 0, 0, 30),
+	})
+	-- Нажатие двигает только видимую часть: зона касания остаётся на месте
+	StudKit.onPress(hit, function(down)
+		face.Position = UDim2.fromOffset(0, down and 3 or 0)
+	end)
+	return { hit = hit, lip = lip, face = face, label = label }
+end
+
+function Keyboard.new(parent)
 	-- _pending: слово отправлено, ждём ответа сервера; повторная отправка и правка заблокированы
-	local self = setmetatable({ _text = "", _enabled = true, _buttons = {}, _pending = false, _pendingToken = 0 }, Keyboard)
-	local showDisplay = not (opts and opts.showDisplay == false)
+	local self = setmetatable({ _text = "", _enabled = true, _rows = {}, _pending = false, _pendingToken = 0 }, Keyboard)
 
 	local changed = Instance.new("BindableEvent")
 	local submitted = Instance.new("BindableEvent")
@@ -39,100 +78,113 @@ function Keyboard.new(parent, opts)
 	self.Changed = changed.Event
 	self.Submitted = submitted.Event
 
-	local frame = Instance.new("Frame")
-	frame.Name = "KazakhKeyboard"
-	frame.AnchorPoint = Vector2.new(0.5, 1)
-	frame.Position = UDim2.fromScale(0.5, 0.995)
-	frame.Size = UDim2.fromScale(0.98, showDisplay and 0.46 or 0.40)
-	frame.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-	frame.BackgroundTransparency = 0.15
-	frame.Parent = parent
+	local frame = make("Frame", { Name = "KazakhKeyboard", BackgroundTransparency = 1, Active = true, ZIndex = 2 }, parent)
 	self.frame = frame
+	local back = make("Frame", {
+		Name = "Back",
+		BackgroundColor3 = Color3.fromRGB(16, 22, 28),
+		BackgroundTransparency = 0.12,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 1, BLEED),
+		ZIndex = 0,
+	}, frame)
+	StudKit.stroke(back, StudKit.COLORS.insetStroke, 2.5)
 
-	local layout = Instance.new("UIListLayout")
-	layout.FillDirection = Enum.FillDirection.Vertical
-	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.VerticalAlignment = Enum.VerticalAlignment.Center
-	layout.Padding = UDim.new(0.01, 0)
-	layout.Parent = frame
-
-	-- Поле с набираемым словом
-	local display = Instance.new("TextLabel")
-	display.Size = UDim2.new(0.96, 0, 0.13, 0)
-	display.LayoutOrder = 0
-	display.BackgroundColor3 = Color3.fromRGB(240, 240, 245)
-	display.TextColor3 = Color3.fromRGB(20, 20, 28)
-	display.Font = FONT
-	display.TextScaled = true
-	display.Text = ""
-	display.Visible = showDisplay
-	display.Parent = frame
-	self._display = display
-
-	local function makeRow(order, widthScale)
-		local row = Instance.new("Frame")
-		row.Size = UDim2.new(widthScale or 0.98, 0, 0.165, 0)
-		row.BackgroundTransparency = 1
-		row.LayoutOrder = order
-		row.Parent = frame
-		local l = Instance.new("UIListLayout")
-		l.FillDirection = Enum.FillDirection.Horizontal
-		l.HorizontalAlignment = Enum.HorizontalAlignment.Center
-		l.Padding = UDim.new(0.005, 0)
-		l.Parent = row
-		return row
-	end
-
-	local function makeButton(row, text, width, color, onClick)
-		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(width, 0, 1, 0)
-		b.BackgroundColor3 = color
-		b.TextColor3 = Color3.new(1, 1, 1)
-		b.Font = FONT
-		b.TextScaled = true
-		b.Text = text
-		b.AutoButtonColor = true
-		b.Parent = row
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0.15, 0)
-		corner.Parent = b
-		b.Activated:Connect(function()
+	local function addKey(row, text, theme, columns, onClick)
+		local key = makeKey(frame, text, theme, columns > 1)
+		key.wide = columns > 1 and columns or nil -- «Өшіру» / «Жіберу»: сколько колонок занимает в своём ряду
+		key.hit.Activated:Connect(function()
 			if self._enabled then
 				onClick()
 			end
 		end)
-		table.insert(self._buttons, b)
-		return b
+		table.insert(row, key)
 	end
 
 	-- Буквы
 	for i, letters in ROWS do
-		local row = makeRow(i)
+		local row = {}
 		for _, letter in letters do
-			makeButton(row, letter, 1 / 12 - 0.006, KAZAKH_ONLY[letter] and COLOR_KAZAKH or COLOR_KEY, function()
+			addKey(row, letter, i == KAZAKH_ROW and StudKit.THEMES.teal or StudKit.THEMES.slate, 1, function()
 				KeySoundPlayer.PlayKey()
 				self:_append(letter)
 			end)
 		end
+		table.insert(self._rows, row)
 	end
 
 	-- Нижний ряд: стереть / отправить
-	local actions = makeRow(#ROWS + 1)
-	makeButton(actions, "Өшіру", 0.32, COLOR_ACTION, function()
+	local actions = {}
+	addKey(actions, "Өшіру", StudKit.THEMES.red, 4, function()
 		KeySoundPlayer.PlayBackspace()
 		self:_backspace()
 	end)
-	makeButton(actions, "Жіберу", 0.64, COLOR_SEND, function()
+	addKey(actions, "Жіберу", StudKit.THEMES.green, 8, function()
 		KeySoundPlayer.PlaySubmit()
 		self:_submit()
 	end)
+	table.insert(self._rows, actions)
 
 	return self
 end
 
+-- Чистый расчёт сетки для холста m: ширина клавиатуры, клавиша, высота клавиатуры, отступы
+function Keyboard.grid(m)
+	local w = math.min(m.W, MAX_WIDTH)
+	local keyW = math.floor((w - 2 * PAD - (COLUMNS - 1) * GAP) / COLUMNS)
+	local rows = m.compact and #ROWS or #ROWS + 1
+	local pad = m.compact and TIGHT or ROOMY
+	local fixed = pad.top + (rows - 1) * pad.row + pad.bottom
+	local keyH = m.portrait and KEY_H_PORTRAIT or KEY_H_LANDSCAPE
+	if m.compact then
+		-- высокому телефону достаются клавиши крупнее
+		keyH = math.clamp(math.floor((m.H - Keyboard.COMPACT_TOP - fixed) / rows), COMPACT_KEY_MIN, COMPACT_KEY_MAX)
+	end
+	return w, keyW, keyH, fixed + rows * keyH, pad
+end
+
+function Keyboard:layout(m)
+	local w, keyW, keyH, h, pad = Keyboard.grid(m)
+	local top = m.H - h
+	self.frame.Position = UDim2.fromOffset((m.W - w) / 2, top)
+	self.frame.Size = UDim2.fromOffset(w, h)
+
+	local rows = self._rows
+	if m.compact then
+		local actions = rows[#rows]
+		rows = table.clone(rows)
+		rows[#rows] = nil
+		for i, action in { [1] = actions[1], [#rows] = actions[2] } do
+			rows[i] = table.clone(rows[i])
+			table.insert(rows[i], action)
+		end
+	end
+	for i, row in rows do
+		for _, key in row do
+			key.columns = key.wide and (m.compact and COLUMNS - #row + 1 or key.wide) or 1
+		end
+		local columns = 0
+		for _, key in row do
+			columns += key.columns
+		end
+		local x = (w - columns * keyW - (columns - 1) * GAP) / 2
+		local y = pad.top + (i - 1) * (keyH + pad.row)
+		for n, key in row do
+			local width = key.columns * keyW + (key.columns - 1) * GAP
+			-- крайние клавиши ловят касания до самого края клавиатуры
+			local left = n == 1 and 0 or x - GAP / 2
+			local right = n == #row and w or x + width + GAP / 2
+			key.hit.Position = UDim2.fromOffset(left, y - pad.row / 2)
+			key.hit.Size = UDim2.fromOffset(right - left, keyH + pad.row)
+			key.lip.Position = UDim2.fromOffset(x - left, pad.row / 2)
+			key.lip.Size = UDim2.fromOffset(width, keyH)
+			x += width + GAP
+		end
+	end
+	return top
+end
+
 function Keyboard:_refresh()
-	self._display.Text = self._text
 	self._changedEvent:Fire(self._text)
 end
 
@@ -198,8 +250,13 @@ end
 
 function Keyboard:setEnabled(enabled)
 	self._enabled = enabled
-	for _, b in self._buttons do
-		b.TextTransparency = enabled and 0 or 0.6
+	-- цвет фона умножается на градиент: клавиши тускнеют, но буквы остаются читаемыми
+	local tint = enabled and Color3.new(1, 1, 1) or Color3.fromRGB(125, 128, 140)
+	for _, row in self._rows do
+		for _, key in row do
+			key.face.BackgroundColor3 = tint
+			key.label.TextTransparency = enabled and 0 or 0.45
+		end
 	end
 end
 
