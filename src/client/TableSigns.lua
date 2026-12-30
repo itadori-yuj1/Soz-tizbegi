@@ -1,6 +1,7 @@
 -- Таблички столов («0/2», «0/4») на стороне клиента. Текст пишет сервер (TableService), здесь только показ:
 --   * табличка не вырастает больше MAX_SHARE ширины экрана, когда стол рядом;
 --   * если табличка задела край экрана, полосу Roblox или плитки лобби, она сдвигается внутрь целиком;
+--   * плашки у табличек нет, поэтому дальняя скрывается, пока её цифры попадают на цифры ближней;
 --   * во время партии таблички скрыты: они рисуются поверх сцены и закрывали бы букву хода.
 -- Свойства меняются только локально: сервер и сам плейс этих изменений не видят.
 
@@ -12,6 +13,7 @@ local TableSigns = {}
 local TAG_TABLE = "LobbyTable"
 local MAX_SHARE = 0.3
 local MARGIN = 8
+local TEXT_ASPECT = 1.7 -- ширина цифр «0/4» относительно высоты таблички
 
 local signs = {} -- [BillboardGui] = исходный Size
 local hidden = false
@@ -49,6 +51,29 @@ function TableSigns.fit(x, y, w, h, viewport, top, left)
 	return k, dx, dy
 end
 
+-- Чистый расчёт: list = { { x, y, w, h, z } } (центр и размер цифр в px, z — расстояние).
+-- Возвращает { [номер] = true } для табличек, которые закрыты более близкими
+function TableSigns.covered(list)
+	local order, out = {}, {}
+	for i in list do
+		order[i] = i
+	end
+	table.sort(order, function(a, b)
+		return list[a].z < list[b].z
+	end)
+	for n, i in order do
+		local a = list[i]
+		for k = 1, n - 1 do
+			local b = list[order[k]]
+			if not out[order[k]] and math.abs(a.x - b.x) < (a.w + b.w) / 2 and math.abs(a.y - b.y) < (a.h + b.h) / 2 then
+				out[i] = true
+				break
+			end
+		end
+	end
+	return out
+end
+
 local function update()
 	if hidden then
 		return
@@ -56,6 +81,7 @@ local function update()
 	local cam = workspace.CurrentCamera
 	local viewport = cam.ViewportSize
 	local perStud = viewport.Y / (2 * math.tan(math.rad(cam.FieldOfView) / 2)) -- px на стад на расстоянии 1
+	local shown, rects = {}, {}
 	for gui, base in signs do
 		local part = gui.Adornee or gui.Parent
 		if not part or not part:IsA("BasePart") then
@@ -75,6 +101,15 @@ local function update()
 			if gui.SizeOffset ~= offset then
 				gui.SizeOffset = offset
 			end
+			table.insert(shown, gui)
+			table.insert(rects, { x = p.X + dx, y = p.Y + dy, w = math.min(w, h * TEXT_ASPECT) * k, h = h * k, z = p.Z })
+		end
+	end
+	local covered = TableSigns.covered(rects)
+	for i, gui in shown do
+		local visible = not covered[i]
+		if gui.Enabled ~= visible then
+			gui.Enabled = visible
 		end
 	end
 end

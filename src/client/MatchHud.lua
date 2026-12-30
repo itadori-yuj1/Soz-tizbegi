@@ -53,6 +53,7 @@ function MatchHud.new(canvas)
 		_infoDefault = "",
 		_overlayToken = 0,
 		_onLeave = nil,
+		_onBotOffer = nil,
 		_compact = false,
 		_infoRect = { 0, 0, 366, INFO_H },
 		_columnW = 366,
@@ -157,6 +158,21 @@ function MatchHud.new(canvas)
 		ZIndex = 2,
 	})
 
+	-- «Ботпен ойнау»: игрок сидит за столом один и ждёт соперника
+	self._botOffer = StudKit.button(canvas, {
+		Name = "BotOffer",
+		Text = "Ботпен ойнау",
+		Theme = "blue",
+		Max = 26,
+		ZIndex = 3,
+		OnActivated = function()
+			if self._onBotOffer then
+				self._onBotOffer()
+			end
+		end,
+	})
+	self._botOffer.Visible = false
+
 	self._conn = RunService.RenderStepped:Connect(function()
 		self:_tick()
 	end)
@@ -174,6 +190,7 @@ function MatchHud:layout(m, keyboardTop)
 	end
 	self._inputPos = self._inputFrame.Position
 	self:_placeInfo()
+	self:_placeBotOffer(m)
 	self:_placeBanner()
 	self:setSeats(self._seats)
 end
@@ -249,6 +266,22 @@ function MatchHud:setBannerTop(y, left)
 	self._bannerLeft = left or 0
 	self._bannerTop = y and math.max(y, 4) -- не выше холста: там кнопки Roblox
 	self:_placeBanner()
+end
+
+-- Снизу по центру, между джойстиком и прыжком. Размер в px экрана: на мониторе кнопка не раздувается
+function MatchHud:_placeBotOffer(m)
+	local px = 1 / m.scale
+	local h = (m.compact and 46 or 54) * px
+	local w = (m.compact and 176 or 210) * px
+	StudKit.place(self._botOffer, (m.W - w) / 2, m.H - h - (m.compact and 8 or 24) * px, w, h)
+end
+
+function MatchHud:setBotOffer(visible)
+	self._botOffer.Visible = visible
+end
+
+function MatchHud:setBotOfferHandler(fn)
+	self._onBotOffer = fn
 end
 
 function MatchHud:setLeaveHandler(fn)
@@ -590,17 +623,21 @@ local function buttonGrid(win, s, y, buttons)
 	end
 end
 
-function MatchHud:showMenu(onPick, onBack)
+-- onClose: крестик в углу
+function MatchHud:showMenu(onPick, onClose)
 	self:hideOverlay()
 	self.root.Visible = false
 	local s = self:_windowSize()
+	if self._compact then
+		s.columns = 3 -- три уровня в один ряд
+	end
 	local win = StudKit.window(self._gui, {
 		Name = "Menu",
 		W = s.w,
-		H = 58 + 52 + buttonsHeight(s, onBack and 4 or 3) + 8,
+		H = 58 + 52 + buttonsHeight(s, 3) + 8,
 		Title = "Сөз Тізбегі",
 		Theme = "blue",
-		OnClose = onBack,
+		OnClose = onClose,
 	})
 	self._overlay = win.root
 	StudKit.text(win.body, {
@@ -616,9 +653,6 @@ function MatchHud:showMenu(onPick, onBack)
 		buttons[i] = { text = lv[2], theme = lv[3], cb = function()
 			onPick(lv[1])
 		end }
-	end
-	if onBack then
-		table.insert(buttons, { text = "Артқа", theme = "gray", cb = onBack })
 	end
 	buttonGrid(win, s, 52, buttons)
 end
@@ -698,6 +732,13 @@ function MatchHud:showEnd(info)
 	end
 
 	buttonGrid(win, s, y + 10, buttons)
+end
+
+-- Закрыть окно, только если открыто именно оно: name = "Menu" | "EndScreen"
+function MatchHud:closeOverlay(name)
+	if self._overlay and self._overlay.Name == name then
+		self:hideOverlay()
+	end
 end
 
 function MatchHud:hideOverlay()
