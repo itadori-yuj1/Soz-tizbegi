@@ -48,9 +48,12 @@ return {
 		-- [123456789] = "rbxassetid://0",
 	},
 
+	-- Картинка на плитке «Жаттығу»: своя в виде "rbxassetid://ЧИСЛО". "" — стандартная (StudKit.ICONS.practice).
+	PRACTICE_ICON = "",
+
 	-- Партия против бота за столом («Жаттығу»). У обычных столов свои числа: LIVES, TURN_TIME_*, COINS_*
 	BOT_MATCH = {
-		NAME = "Буквоед",
+		NAME = "Әріпші",
 		LIVES = 2,
 		TURN_TIME_BASE = 15, -- таймер, как и за обычным столом, убывает с каждым кругом
 		TURN_TIME_STEP = 1,

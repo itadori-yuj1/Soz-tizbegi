@@ -120,7 +120,8 @@ joinPractice.OnServerEvent:Connect(function(player, level)
 		return
 	end
 	local view = tables:practiceView(player) -- «Қайта ойнау»: игрок и бот уже за столом
-	if not view and tables:isSeated(player) then
+	-- «Ботпен ойнау» работает и за столом, но только пока игрок там один
+	if not view and tables:isSeated(player) and not tables:isWaitingAlone(player) then
 		return
 	end
 	if not DataService.isLoaded(player) then

@@ -101,12 +101,16 @@ local inGame = false
 local practiceEnded = false -- партия с ботом закончилась, игрок ещё за столом с экраном результата
 local lobbyBar, shop, profileUi
 local lastProfile = nil
+local waitingAlone = false -- сидит за столом один, соперника ещё нет
+local endShownAt = -math.huge
+local RESULT_HOLD = 6 -- с: столько результат партии за столом не закрывается сам
 local LOBBY_BANNER_TOP = 8 -- в лобби баннер стоит под полосой кнопок Roblox, а не в ней
 
 local function refreshLobbyUi()
 	local inLobby = (mode == nil) and not inGame
 	lobbyBar:setVisible(inLobby)
 	hud:setBannerTop(inLobby and LOBBY_BANNER_TOP or nil, inLobby and lobbyBar:topRight() or nil)
+	hud:setBotOffer(waitingAlone and mode == "table" and not inGame)
 	TableSigns.setHidden(inGame or mode == "practice")
 	StreakBadges.setHidden(inGame or mode == "practice")
 end
@@ -168,6 +172,7 @@ local function backToLobby()
 	mode = nil
 	inGame = false
 	practiceEnded = false
+	waitingAlone = false
 	currentTurnId = nil
 	setMatchChrome(false)
 	TableCamera.release()
@@ -196,16 +201,20 @@ local function updateSignsArea()
 	TableSigns.setSafeArea(GuiService:GetGuiInset().Y, gui.AbsolutePosition.X + lobbyBar.right * screen.metrics.scale)
 end
 
+-- Выбор уровня: из лобби («Жаттығу») или прямо за столом («Ботпен ойнау»)
+local function openBotMenu()
+	hud:showMenu(startPractice, function()
+		hud:hideOverlay()
+	end)
+end
+hud:setBotOfferHandler(openBotMenu)
+
 lobbyBar = LobbyBar.new(screen.canvas, {
 	onToggled = function()
 		updateSignsArea()
 		refreshLobbyUi() -- ширина баннера зависит от плиток
 	end,
-	onPractice = function()
-		hud:showMenu(startPractice, function()
-			hud:hideOverlay()
-		end)
-	end,
+	onPractice = openBotMenu,
 	onShop = function()
 		shop:open()
 	end,
@@ -271,6 +280,7 @@ end
 local function enterMatch(p)
 	inGame = true
 	practiceEnded = false
+	waitingAlone = false
 	setMatchChrome(true)
 	shop:close()
 	profileUi:close()
@@ -330,13 +340,21 @@ tableState.OnClientEvent:Connect(function(p)
 	if p.type == "lobby" then
 		if not inGame then
 			mode = "table"
+			waitingAlone = not p.countdown
 			shop:close()
 			profileUi:close()
 			refreshLobbyUi()
 			if p.countdown then
+				hud:closeOverlay("Menu") -- подсел соперник: партия с людьми важнее
 				hud:setBanner(("Ойын %d с кейін басталады (%d/%d)"):format(p.countdown, p.seated, p.capacity))
 			else
-				hud:setBanner(("Ойыншылар күтілуде: %d/%d"):format(p.seated, p.capacity))
+				hud:setBanner(nil)
+				-- соперник ушёл после партии: новой не будет, окно результата закрывало бы «Ботпен ойнау»
+				task.delay(math.max(endShownAt + RESULT_HOLD - os.clock(), 0), function()
+					if waitingAlone and mode == "table" then
+						hud:closeOverlay("EndScreen")
+					end
+				end)
 			end
 		end
 	elseif p.type == "lobbyLeft" then
@@ -472,6 +490,7 @@ tableState.OnClientEvent:Connect(function(p)
 			info.nextIn = p.nextIn -- за столом следующая партия стартует сама
 		end
 		hud:showEnd(info)
+		endShownAt = os.clock()
 		refreshLobbyUi()
 	end
 end)

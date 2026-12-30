@@ -7,8 +7,10 @@
 --   низкое окно на ПК: плитки как на телефоне.
 -- Стрелка ToggleButton сворачивает плитки и монеты (CollapsibleCluster) за левый край, сама остаётся у края.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local StudKit = require(script.Parent.StudKit)
 
 local LobbyBar = {}
@@ -136,7 +138,7 @@ function LobbyBar.new(canvas, callbacks)
 		Name = "Practice",
 		Text = "Жаттығу",
 		Theme = "blue",
-		Icon = StudKit.ICONS.practice,
+		Icon = Config.PRACTICE_ICON ~= "" and Config.PRACTICE_ICON or StudKit.ICONS.practice,
 		OnActivated = guarded(callbacks.onPractice),
 	})
 	StudKit.tile(self._profileSlot, {

@@ -9,6 +9,7 @@
 -- Любое изменение состава перезапускает отсчёт. Во время партии пустые места закрыты.
 --
 -- «Жаттығу»: seatForPractice сажает игрока за свободный стол и закрывает остальные места.
+-- Если игрок уже сидит за столом один («Ботпен ойнау»), партия идёт за этим же столом без пересадки.
 -- Напротив садится персонаж бота (BotCharacter). Сама партия принадлежит Main, стол её не видит
 -- (tbl.game = nil). После партии игрок остаётся за столом до «Қайта ойнау» / «Лобби», но не дольше
 -- END_HOLD. Стол освобождается, как только игрок встал: «Лобби», «Шығу», смерть или выход из игры.
@@ -172,12 +173,67 @@ function TableService:_freeTableFor(position)
 	return free > Config.PRACTICE_KEEP_FREE and best or nil
 end
 
+-- Игрок сидит за столом один, партии и отсчёта нет: отсюда можно начать партию с ботом
+function TableService:isWaitingAlone(player)
+	local tbl = self.seatedAt[player]
+	return tbl ~= nil and tbl.state == "idle" and not tbl.practice and #self:_seated(tbl) == 1
+end
+
+-- Держит стол за игроком: остальные места закрыты
+function TableService:_reserve(tbl, seat, player)
+	tbl.practice = player
+	tbl.state = "playing"
+	tbl.token += 1
+	for _, s in tbl.seats do
+		s.Disabled = s ~= seat
+	end
+	self.practiceSeat[player] = seat
+	self:_updateSign(tbl)
+end
+
+-- Сажает бота напротив игрока. Возвращает { center, botSeat } или nil, если игрок за это время встал
+function TableService:_seatBot(tbl, seat, player, hum)
+	setJumpLocked(hum, true)
+
+	local botSeat = seat
+	for _, s in tbl.seats do
+		if (s.Position - seat.Position).Magnitude > (botSeat.Position - seat.Position).Magnitude then
+			botSeat = s
+		end
+	end
+	tbl.view = { center = tbl.center, botSeat = botSeat.Position }
+	botSeat.Disabled = false -- занятый ботом стул для игроков закрыт и так
+	local bot = BotCharacter.spawn(botSeat, Config.BOT_MATCH.NAME, player.Character)
+	if tbl.practice ~= player then
+		if bot then
+			bot:Destroy() -- пока собирали бота, игрок встал
+		end
+		return nil
+	end
+	tbl.bot = bot
+	botSeat.Disabled = bot == nil
+	return tbl.view
+end
+
 -- Переносит игрока на стул свободного стола и держит стол за ним. Ждёт посадки (до PRACTICE_SIT_TIMEOUT).
+-- Кто уже ждёт за столом один, остаётся на своём месте.
 -- Напротив сажает бота. Возвращает { center, botSeat } для камеры или nil: тогда партия идёт без стола.
 function TableService:seatForPractice(player)
 	local hum = humanoidOf(player)
 	local root = hum and hum.RootPart
-	if not root or hum.Health <= 0 or hum.SeatPart then
+	if not root or hum.Health <= 0 then
+		return nil
+	end
+	if self:isWaitingAlone(player) then
+		local own = self.seatedAt[player]
+		for _, s in own.seats do
+			if own.seatPlayer[s] == player then
+				self:_reserve(own, s, player)
+				return self:_seatBot(own, s, player, hum)
+			end
+		end
+	end
+	if hum.SeatPart then
 		return nil
 	end
 	for _, tbl in self.tables do
@@ -201,15 +257,7 @@ function TableService:seatForPractice(player)
 		return nil
 	end
 
-	tbl.practice = player
-	tbl.state = "playing"
-	tbl.token += 1
-	for _, s in tbl.seats do
-		s.Disabled = s ~= seat
-	end
-	self.practiceSeat[player] = seat
-	self:_updateSign(tbl)
-
+	self:_reserve(tbl, seat, player)
 	seat:Sit(hum)
 	local deadline = os.clock() + PRACTICE_SIT_TIMEOUT
 	repeat
@@ -223,26 +271,7 @@ function TableService:seatForPractice(player)
 		end
 		return nil
 	end
-	setJumpLocked(hum, true)
-
-	local botSeat = seat
-	for _, s in tbl.seats do
-		if (s.Position - seat.Position).Magnitude > (botSeat.Position - seat.Position).Magnitude then
-			botSeat = s
-		end
-	end
-	tbl.view = { center = tbl.center, botSeat = botSeat.Position }
-	botSeat.Disabled = false -- занятый ботом стул для игроков закрыт и так
-	local bot = BotCharacter.spawn(botSeat, Config.BOT_MATCH.NAME, player.Character)
-	if tbl.practice ~= player then
-		if bot then
-			bot:Destroy() -- пока собирали бота, игрок встал
-		end
-		return nil
-	end
-	tbl.bot = bot
-	botSeat.Disabled = bot == nil
-	return tbl.view
+	return self:_seatBot(tbl, seat, player, hum)
 end
 
 -- Стол, за которым игрок сидит в тренировке (для повторной партии без пересадки), или nil
@@ -293,6 +322,15 @@ end
 
 -- ===== построение лобби =====
 
+-- Вид таблички: белый полупрозрачный текст с тонкой обводкой, без плашки
+local function styleSign(label)
+	label.BackgroundTransparency = 1
+	label.TextColor3 = Color3.new(1, 1, 1)
+	label.TextTransparency = 0.25
+	label.TextStrokeColor3 = Color3.fromRGB(20, 24, 30)
+	label.TextStrokeTransparency = 0.6
+end
+
 -- Табличка «сидит/мест» над столом. Возвращает TextLabel.
 local function makeSign(model, center)
 	local signPart = Instance.new("Part")
@@ -310,9 +348,6 @@ local function makeSign(model, center)
 	gui.Parent = signPart
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-	label.BackgroundTransparency = 0.25
-	label.TextColor3 = Color3.fromRGB(255, 200, 60)
 	label.Font = Enum.Font.Arimo
 	label.TextScaled = true
 	label.Parent = gui
@@ -439,6 +474,7 @@ function TableService:_register(index, seats, label, center)
 		center = center,
 	}
 	self.tables[index] = tbl
+	styleSign(label) -- и для таблички, которая уже стояла в карте
 	self:_updateSign(tbl)
 
 	for _, seat in seats do
