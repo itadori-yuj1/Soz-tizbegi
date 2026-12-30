@@ -9,8 +9,9 @@
 -- Любое изменение состава перезапускает отсчёт. Во время партии пустые места закрыты.
 --
 -- «Жаттығу»: seatForPractice сажает игрока за свободный стол и закрывает остальные места.
--- Сама партия с ботом принадлежит Main, стол её не видит (tbl.game = nil). Стол освобождается,
--- как только игрок встал: конец партии, «Шығу», смерть персонажа или выход из игры.
+-- Напротив садится персонаж бота (BotCharacter). Сама партия принадлежит Main, стол её не видит
+-- (tbl.game = nil). После партии игрок остаётся за столом до «Қайта ойнау» / «Лобби», но не дольше
+-- END_HOLD. Стол освобождается, как только игрок встал: «Лобби», «Шығу», смерть или выход из игры.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -19,6 +20,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local TableGame = require(script.Parent.TableGame)
 local DataService = require(script.Parent.DataService)
+local BotCharacter = require(script.Parent.BotCharacter)
 
 local TAG_TABLE = "LobbyTable"
 local TAG_SEAT = "SeatSlot"
@@ -116,6 +118,7 @@ function TableService.new(dict, remote, gameOf)
 		tables = {},
 	}, TableService)
 	self:_build()
+	task.spawn(BotCharacter.prepare)
 	return self
 end
 
@@ -170,7 +173,7 @@ function TableService:_freeTableFor(position)
 end
 
 -- Переносит игрока на стул свободного стола и держит стол за ним. Ждёт посадки (до PRACTICE_SIT_TIMEOUT).
--- Возвращает центр стола для камеры или nil: тогда тренировка идёт без стола, как раньше.
+-- Напротив сажает бота. Возвращает { center, botSeat } для камеры или nil: тогда партия идёт без стола.
 function TableService:seatForPractice(player)
 	local hum = humanoidOf(player)
 	local root = hum and hum.RootPart
@@ -221,10 +224,38 @@ function TableService:seatForPractice(player)
 		return nil
 	end
 	setJumpLocked(hum, true)
-	return tbl.center
+
+	local botSeat = seat
+	for _, s in tbl.seats do
+		if (s.Position - seat.Position).Magnitude > (botSeat.Position - seat.Position).Magnitude then
+			botSeat = s
+		end
+	end
+	tbl.view = { center = tbl.center, botSeat = botSeat.Position }
+	botSeat.Disabled = false -- занятый ботом стул для игроков закрыт и так
+	local bot = BotCharacter.spawn(botSeat, Config.BOT_MATCH.NAME, player.Character)
+	if tbl.practice ~= player then
+		if bot then
+			bot:Destroy() -- пока собирали бота, игрок встал
+		end
+		return nil
+	end
+	tbl.bot = bot
+	botSeat.Disabled = bot == nil
+	return tbl.view
 end
 
--- Партия с ботом закончилась: поднимаем игрока, стол освободит _onSeat
+-- Стол, за которым игрок сидит в тренировке (для повторной партии без пересадки), или nil
+function TableService:practiceView(player)
+	local tbl = self.seatedAt[player]
+	if tbl and tbl.practice == player then
+		tbl.token += 1 -- отменяет ожидание holdPractice
+		return tbl.view
+	end
+	return nil
+end
+
+-- Освободить стол: поднимаем игрока, остальное сделает _onSeat
 function TableService:releasePractice(player)
 	local tbl = self.seatedAt[player]
 	if tbl and tbl.practice == player then
@@ -232,7 +263,27 @@ function TableService:releasePractice(player)
 	end
 end
 
+-- Партия закончилась: ждём решения игрока на экране результата, но стол не держим вечно
+function TableService:holdPractice(player)
+	local tbl = self.seatedAt[player]
+	if not tbl or tbl.practice ~= player then
+		return
+	end
+	tbl.token += 1
+	local token = tbl.token
+	task.delay(Config.BOT_MATCH.END_HOLD, function()
+		if tbl.token == token then
+			self:releasePractice(player)
+		end
+	end)
+end
+
 function TableService:_endPractice(tbl)
+	if tbl.bot then
+		tbl.bot:Destroy()
+		tbl.bot = nil
+	end
+	tbl.view = nil
 	tbl.practice = nil
 	tbl.state = "idle"
 	for _, seat in tbl.seats do

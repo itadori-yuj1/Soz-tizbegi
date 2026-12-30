@@ -33,6 +33,7 @@ local requestProfile = makeRemote("RequestProfile") -- клиент -> серв�
 local requestState = makeRemote("RequestState") -- клиент -> сервер: прислать полный снимок партии
 local buyPack = makeRemote("BuyPack") -- клиент -> сервер (packId, "coins"|"robux")
 local equipPack = makeRemote("EquipPack") -- клиент -> сервер (packId)
+local useBoost = makeRemote("UseBoost") -- клиент -> сервер (turnId, "hint"|"time"): «Көмек» и «+15 сек»
 
 -- Словарь
 local dict = Dictionary.new(ServerStorage:WaitForChild("WordData"))
@@ -85,8 +86,40 @@ requestState.OnServerEvent:Connect(function(player)
 	end
 end)
 
-joinPractice.OnServerEvent:Connect(function(player, level, botCount)
-	if gameOf[player] or tables:isSeated(player) then
+useBoost.OnServerEvent:Connect(function(player, turnId, kind)
+	local g = gameOf[player]
+	if g then
+		g:useBoost(player, turnId, kind)
+	end
+end)
+
+-- Награда за партию с ботом: считается здесь по словам, которые принял сервер
+local function botReward(player, level, seat, isWinner, info)
+	if info.short then
+		return { coins = 0, points = 0 }
+	end
+	local cfg = Config.BOT_MATCH
+	return DataService.recordBotMatch(player, {
+		won = isWinner,
+		points = seat.accepted * cfg.POINTS_WORD[level] + (isWinner and cfg.POINTS_WIN[level] or 0),
+		coins = isWinner and cfg.COINS_WIN[level] or 0,
+		coinsPerDay = cfg.COINS_PER_DAY,
+	})
+end
+
+-- Выход из начатой партии с ботом = поражение: иначе серию побед берегли бы кнопкой «Шығу»
+local function forfeit(player, g)
+	if g.bot and g.running and g.acceptedWords >= Config.MIN_WORDS_FOR_RESULT then
+		DataService.recordBotMatch(player, { won = false, points = 0, coins = 0, coinsPerDay = 0 })
+	end
+end
+
+joinPractice.OnServerEvent:Connect(function(player, level)
+	if gameOf[player] then
+		return
+	end
+	local view = tables:practiceView(player) -- «Қайта ойнау»: игрок и бот уже за столом
+	if not view and tables:isSeated(player) then
 		return
 	end
 	if not DataService.isLoaded(player) then
@@ -96,39 +129,44 @@ joinPractice.OnServerEvent:Connect(function(player, level, botCount)
 	if type(level) ~= "string" or not Bot.LEVELS[level] then
 		level = "easy"
 	end
-	botCount = (type(botCount) == "number") and math.clamp(math.floor(botCount), 1, 3) or 1
 
+	local rules = Config.BOT_MATCH
 	local seats = {
-		{ player = player, name = player.DisplayName, lives = Config.LIVES, alive = true },
+		{ player = player, name = player.DisplayName, lives = rules.LIVES, alive = true },
+		{ bot = level, name = rules.NAME, lives = rules.LIVES, alive = true },
 	}
-	for i = 1, botCount do
-		seats[#seats + 1] = { bot = level, name = "Бот " .. i, lives = Config.LIVES, alive = true }
+	local g = TableGame.new(dict, seats, tableState, rules)
+	g.bot = { name = rules.NAME, level = level }
+	g.rewardFn = function(seat, isWinner, info)
+		return botReward(player, level, seat, isWinner, info)
 	end
-
-	local g = TableGame.new(dict, seats, tableState)
 	g.onEnd = function(game_)
 		-- чистим только свою партию: игрок мог уже выйти и начать новую
 		if gameOf[player] == game_ then
 			gameOf[player] = nil
-			tables:releasePractice(player)
+			tables:holdPractice(player)
 		end
 	end
 	gameOf[player] = g -- до посадки: она ждёт, повторное нажатие не должно начать вторую партию
-	local center = tables:seatForPractice(player)
+	view = view or tables:seatForPractice(player)
 	if gameOf[player] ~= g then
 		-- пока сажали, игрок нажал «Шығу» или вышел из игры
-		if center then
+		if view then
 			tables:releasePractice(player)
 		end
 		return
 	end
-	g.center = center
+	if view then
+		g.center = view.center
+		g.bot.seat = view.botSeat
+	end
 	task.spawn(g.runSafe, g)
 end)
 
 leaveMatch.OnServerEvent:Connect(function(player)
 	local g = gameOf[player]
 	if g then
+		forfeit(player, g)
 		g:removePlayer(player)
 		gameOf[player] = nil -- сразу: новая тренировка не ждёт конца старой партии
 	end
@@ -140,6 +178,7 @@ end)
 Players.PlayerRemoving:Connect(function(player)
 	local g = gameOf[player]
 	if g then
+		forfeit(player, g)
 		g:removePlayer(player)
 		gameOf[player] = nil
 	end

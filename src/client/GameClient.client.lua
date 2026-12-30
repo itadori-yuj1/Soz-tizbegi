@@ -8,6 +8,7 @@ local TextChatService = game:GetService("TextChatService")
 
 local Keyboard = require(script.Parent.Keyboard)
 local MatchHud = require(script.Parent.MatchHud)
+local DuelHud = require(script.Parent.DuelHud)
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
 local TableCamera = require(script.Parent.TableCamera)
 local ShopUi = require(script.Parent.ShopUi)
@@ -26,6 +27,7 @@ local requestProfile = remotes:WaitForChild("RequestProfile")
 local buyPack = remotes:WaitForChild("BuyPack")
 local equipPack = remotes:WaitForChild("EquipPack")
 local requestState = remotes:WaitForChild("RequestState")
+local useBoost = remotes:WaitForChild("UseBoost")
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "SozTizbegi"
@@ -66,12 +68,9 @@ local function setMatchChrome(inMatch)
 end
 
 local screen = StudKit.screen(gui)
-local hud = MatchHud.new(screen.canvas)
-local keyboard = Keyboard.new(screen.canvas) -- ввод показывает MatchHud
-keyboard.frame.Visible = false
-keyboard.Changed:Connect(function(text)
-	hud:setInput(text)
-end)
+local hud = MatchHud.new(screen.canvas) -- стол с людьми, меню и окно результата
+local duel = DuelHud.new(screen.canvas) -- партия с ботом
+local keyboard = Keyboard.new(screen.canvas) -- ввод показывает HUD партии
 
 local REJECT_TEXT = {
 	format = "Тек қазақ әріптері",
@@ -97,6 +96,7 @@ end
 local mode = nil
 local lastLevel = "easy"
 local inGame = false
+local practiceEnded = false -- партия с ботом закончилась, игрок ещё за столом с экраном результата
 local lobbyBar, shop
 local LOBBY_BANNER_TOP = 8 -- в лобби баннер стоит под полосой кнопок Roblox, а не в ней
 
@@ -104,7 +104,25 @@ local function refreshLobbyUi()
 	local inLobby = (mode == nil) and not inGame
 	lobbyBar:setVisible(inLobby)
 	hud:setBannerTop(inLobby and LOBBY_BANNER_TOP or nil)
-	TableSigns.setHidden(inGame)
+	TableSigns.setHidden(inGame or mode == "practice")
+end
+
+keyboard.Changed:Connect(function(text)
+	if mode == "practice" then
+		duel:setInput(text)
+	else
+		hud:setInput(text)
+	end
+end)
+
+-- Ракурс партии с ботом. Камере нужна открытая часть экрана: в ход игрока низ закрыт клавиатурой.
+local function duelShot(name)
+	if name == "EndCam" then
+		TableCamera.setCovered(0, 0)
+	else
+		TableCamera.setCovered(duel:covered())
+	end
+	TableCamera.shot(name)
 end
 
 -- Магазин: клиент только просит, сервер решает
@@ -132,24 +150,28 @@ end)
 local function backToLobby()
 	mode = nil
 	inGame = false
+	practiceEnded = false
+	currentTurnId = nil
 	setMatchChrome(false)
 	TableCamera.release()
 	hud:hideOverlay()
 	hud:hideHUD()
 	hud:setBanner(nil)
-	keyboard.frame.Visible = false
+	duel:hide()
+	keyboard:setShown(false)
 	refreshLobbyUi()
 end
 
 local function startPractice(level)
 	lastLevel = level
 	mode = "practice"
+	practiceEnded = false
 	hud:hideOverlay()
 	hud:setBanner(nil)
 	keyboard:clear()
 	keyboard:setEnabled(false)
 	refreshLobbyUi()
-	joinPractice:FireServer(level, 1)
+	joinPractice:FireServer(level)
 end
 
 -- Таблички столов держатся правее блока лобби, развёрнутого или свёрнутого
@@ -173,17 +195,31 @@ lobbyBar = LobbyBar.new(screen.canvas, {
 screen.onLayout(function(m)
 	lobbyBar:layout(m)
 	shop:layout(m)
-	hud:layout(m, keyboard:layout(m)) -- поле ввода отсчитывается от верха клавиатуры
+	local keyboardTop = keyboard:layout(m) -- поле ввода отсчитывается от верха клавиатуры
+	hud:layout(m, keyboardTop)
+	duel:layout(m, keyboardTop)
+	if mode == "practice" and inGame then
+		TableCamera.setCovered(duel:covered())
+	end
 	refreshLobbyUi()
 	updateSignsArea()
 end)
 TableSigns.start()
 
--- «Шығу»: встать из-за стола / выйти из тренировки
-hud:setLeaveHandler(function()
+-- «Шығу»: встать из-за стола / выйти из партии с ботом
+local function leave()
 	leaveMatch:FireServer()
 	if mode == "practice" then
-		backToLobby() -- у тренировки нет события lobbyLeft
+		backToLobby() -- не ждём ответа: партия с ботом принадлежит только этому игроку
+	end
+end
+hud:setLeaveHandler(leave)
+duel:setLeaveHandler(leave)
+
+-- «Көмек» и «+15 сек»: клиент только просит, остаток и действие решает сервер
+duel:setBoostHandler(function(kind)
+	if currentTurnId then
+		useBoost:FireServer(currentTurnId, kind)
 	end
 end)
 
@@ -193,20 +229,46 @@ keyboard.Submitted:Connect(function(text)
 	end
 end)
 
+-- Имя бота уже есть на его карточке: над головой оно попадало бы под верхний статус.
+-- Меняется только у этого игрока, остальные в лобби имя видят.
+local function hideBotName(seatPosition)
+	local folder = workspace:FindFirstChild("SozBots")
+	for _, model in folder and folder:GetChildren() or {} do
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		if hum and (model:GetPivot().Position - seatPosition).Magnitude < 5 then
+			hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		end
+	end
+end
+
 -- Общая подготовка экрана к партии (и по событию start, и по снимку state)
-local function enterMatch(center)
+local function enterMatch(p)
 	inGame = true
+	practiceEnded = false
 	setMatchChrome(true)
 	shop:close()
 	hud:hideOverlay()
 	hud:setBanner(nil)
 	keyboard:clear()
 	keyboard:setEnabled(false)
-	keyboard.frame.Visible = true
 	refreshLobbyUi()
-	if center then
-		TableCamera.focus(center)
+	if p.bot then
+		if p.center and p.bot.seat then
+			TableCamera.duel({ center = p.center, botSeat = p.bot.seat })
+			hideBotName(p.bot.seat)
+		end
+	else
+		keyboard:setShown(true)
+		if p.center then
+			TableCamera.focus(p.center)
+		end
 	end
+end
+
+-- Чей ход: клавиатура выезжает только на свой, камера меняет ракурс вместе с ней
+local function duelTurn(mine)
+	keyboard:setShown(mine, true)
+	duelShot(mine and "PlayerTurnCam" or "BotTurnCam")
 end
 
 -- true, если событие надо пропустить (дубль или старое)
@@ -250,29 +312,58 @@ tableState.OnClientEvent:Connect(function(p)
 			end
 		end
 	elseif p.type == "lobbyLeft" then
-		if mode == "table" then
+		-- стол тренировки освободился сам: вышло время на экране результата или игрок встал
+		if mode == "table" or (mode == "practice" and practiceEnded) then
 			backToLobby()
 		end
 	elseif p.type == "start" then
 		currentTurnId = nil
-		enterMatch(p.center)
-		hud:onStart(p.startWord, p.seats)
+		if p.bot then
+			mode = "practice"
+			keyboard:setShown(false, true)
+			enterMatch(p)
+			duel:onStart(p)
+			duelShot("SeatCam")
+		else
+			enterMatch(p)
+			hud:onStart(p.startWord, p.seats)
+		end
 	elseif p.type == "state" then
 		if not p.running then
 			return
 		end
 		if not inGame then
-			mode = mode or "table"
-			enterMatch(p.center)
+			mode = p.bot and "practice" or "table"
+			enterMatch(p)
 		end
 		currentTurnId = p.turnId
-		hud:applyState(p)
-		keyboard:setEnabled(p.open and p.whoId == player.UserId)
+		local mine = p.open and p.whoId == player.UserId
+		if p.bot then
+			duel:applyState(p, mine)
+			duelTurn(mine)
+		else
+			hud:applyState(p)
+		end
+		keyboard:setEnabled(mine)
 	elseif p.type == "turn" then
 		currentTurnId = p.turnId
 		keyboard:clear() -- новый ход: никаких букв от прошлого хода
-		hud:onTurn(p)
-		keyboard:setEnabled(p.whoId == player.UserId)
+		local mine = p.whoId == player.UserId
+		if mode == "practice" then
+			duel:onTurn(p, mine)
+			duelTurn(mine)
+		else
+			hud:onTurn(p)
+		end
+		keyboard:setEnabled(mine)
+	elseif p.type == "time" then
+		if mode == "practice" and p.turnId == currentTurnId then
+			duel:onTime(p)
+		end
+	elseif p.type == "hint" then
+		if mode == "practice" and p.turnId == currentTurnId then
+			duel:onHint(p)
+		end
 	elseif p.type == "notice" then
 		hud:setBanner(p.text)
 		if mode == "practice" and not inGame then
@@ -290,7 +381,11 @@ tableState.OnClientEvent:Connect(function(p)
 			keyboard:resolve(true)
 		end
 		local mine = p.byId == player.UserId -- по UserId: DisplayName не уникален, у бота byId = nil
-		hud:onWord(p.by, p.word, mine)
+		if mode == "practice" then
+			duel:onWord(p.word, mine)
+		else
+			hud:onWord(p.by, p.word, mine)
+		end
 		if mine then
 			KeySoundPlayer.PlayWordAccepted(utf8.len(p.word) or 0)
 		end
@@ -300,20 +395,38 @@ tableState.OnClientEvent:Connect(function(p)
 		end
 		keyboard:resolve(false) -- слово остаётся в поле для правки
 		KeySoundPlayer.PlayWordRejected()
-		hud:onReject(REJECT_TEXT[p.reason] or "Қате")
+		local message = REJECT_TEXT[p.reason] or "Қате"
+		if mode == "practice" then
+			duel:onReject(message)
+		else
+			hud:onReject(message)
+		end
 	elseif p.type == "timeout" then
 		keyboard:setEnabled(false)
-		hud:onTimeout(p.whoIndex, p.who, p.lives)
+		if mode == "practice" then
+			duel:onTimeout(p.whoIndex, p.lives)
+		else
+			hud:onTimeout(p.whoIndex, p.who, p.lives)
+		end
 	elseif p.type == "eliminated" then
-		hud:onEliminated(p.whoIndex)
+		if mode ~= "practice" then
+			hud:onEliminated(p.whoIndex)
+		end
 	elseif p.type == "end" then
 		inGame = false
 		currentTurnId = nil
 		lastSeq = nil
-		setMatchChrome(false)
 		keyboard:clear()
 		keyboard:setEnabled(false)
-		keyboard.frame.Visible = false
+		keyboard:setShown(false, mode == "practice")
+		if mode == "practice" then
+			-- игрок ещё сидит за столом: прыжок и джойстик вернутся вместе с «Лобби»
+			practiceEnded = true
+			duel:hide()
+			duelShot("EndCam")
+		else
+			setMatchChrome(false)
+		end
 		local info = {
 			won = p.winnerId ~= nil and p.winnerId == player.UserId,
 			winner = p.winner,
@@ -323,7 +436,7 @@ tableState.OnClientEvent:Connect(function(p)
 		if mode == "practice" then
 			info.buttons = {
 				{ text = "Қайта ойнау", theme = "green", cb = function() startPractice(lastLevel) end },
-				{ text = "Мәзір", theme = "gray", cb = backToLobby },
+				{ text = "Лобби", theme = "gray", cb = leave },
 			}
 		else
 			info.nextIn = p.nextIn -- за столом следующая партия стартует сама

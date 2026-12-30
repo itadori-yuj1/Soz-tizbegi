@@ -6,6 +6,7 @@
 -- Имена (DisplayName) только для показа: они не уникальны.
 -- События для клиентов (type): start, turn, word, reject (только отправителю), timeout, eliminated, end,
 -- state (полный снимок по запросу клиента).
+-- В партии с ботом ещё time (сработало «+15 сек») и hint (буквы подсказки, только отправителю).
 -- Общие события несут seq (номер по порядку в партии): по пропуску клиент запрашивает снимок.
 -- Событие turn несёт turnId: клиент отправляет его вместе со словом, старые пакеты отбрасываются.
 
@@ -22,8 +23,10 @@ TableGame.__index = TableGame
 -- партии, не совпадёт с номером хода новой.
 local turnCounter = 0
 
-function TableGame.new(dict, seats, tableStateRemote)
+-- rules (необязательно): отличия партии от обычной, поля как в Config.BOT_MATCH
+function TableGame.new(dict, seats, tableStateRemote, rules)
 	local self = setmetatable({
+		rules = rules or Config,
 		dict = dict,
 		seats = seats,
 		remote = tableStateRemote,
@@ -37,6 +40,7 @@ function TableGame.new(dict, seats, tableStateRemote)
 		turnResult = nil, -- nil (идёт приём) | "word" | "timeout" | "left"
 		turnToken = 0, -- он же turnId для клиента (из общего turnCounter)
 		turnStart = 0,
+		turnLength = 0, -- длительность текущего хода вместе с добавленным временем
 		turnsPlayed = 0, -- ходов, закончившихся словом или тайм-аутом
 		acceptedWords = 0, -- принятых слов игроков и ботов (без стартового)
 		seq = 0,
@@ -46,6 +50,7 @@ function TableGame.new(dict, seats, tableStateRemote)
 		onWord = nil,
 		rewardFn = nil, -- function(seat, isWinner) -> { coins = n }, задаёт TableService
 		center = nil, -- центр стола (для камеры клиента), задаёт TableService
+		bot = nil, -- { name, level, seat = Vector3? }: партия с ботом, задаёт Main
 		nextIn = nil, -- через сколько секунд следующая партия за столом (для экрана итогов)
 		letterFrom = nil, -- буква, с которой сработало правило отката (иначе nil)
 		onAnomaly = nil, -- function(player, info): подозрительное поведение, задаёт сервис (иначе warn)
@@ -54,6 +59,9 @@ function TableGame.new(dict, seats, tableStateRemote)
 	for i, seat in seats do
 		seat.index = i
 		seat.accepted = 0
+		if rules and seat.player then
+			seat.boosts = { hint = rules.HINTS, time = rules.EXTRA_TIMES }
+		end
 	end
 
 	-- Буква играбельна, если на неё достаточно слов в словаре и остались неиспользованные
@@ -139,7 +147,8 @@ function TableGame:_nextAliveIndex(idx)
 end
 
 function TableGame:_turnTime()
-	return math.max(Config.TURN_TIME_MIN, Config.TURN_TIME_BASE - (self.round - 1) * Config.TURN_TIME_STEP)
+	local r = self.rules
+	return math.max(r.TURN_TIME_MIN, r.TURN_TIME_BASE - (self.round - 1) * r.TURN_TIME_STEP)
 end
 
 function TableGame:_randomPlayableLetter()
@@ -270,6 +279,60 @@ function TableGame:submit(player, turnId, raw)
 	self:_accept(seat, word, now - self.turnStart)
 end
 
+-- Вызывается из RemoteEvent UseBoost. kind: "hint" («Көмек») или "time" («+15 сек»).
+-- Работает только в свой открытый ход, остаток считает сервер. Лишнее отбрасывается молча.
+function TableGame:useBoost(player, turnId, kind)
+	local seat = self.current
+	if not self.running or self.turnResult or not seat or seat.player ~= player or turnId ~= self.turnToken then
+		return
+	end
+	if workspace:GetServerTimeNow() > self.deadline or type(kind) ~= "string" then
+		return
+	end
+	local left = seat.boosts and seat.boosts[kind]
+	if not left or left <= 0 then
+		return
+	end
+
+	if kind == "time" then
+		seat.boosts.time = left - 1
+		self.deadline += self.rules.EXTRA_SECONDS
+		self.turnLength += self.rules.EXTRA_SECONDS
+		self:_broadcast({
+			type = "time",
+			turnId = self.turnToken,
+			whoIndex = seat.index,
+			deadline = self.deadline,
+			turnTime = self.turnLength,
+			left = left - 1,
+		})
+		return
+	end
+
+	-- Первая подсказка за ход открывает половину слова, вторая всё слово
+	local hint = seat.hint
+	if hint and hint.shown >= #hint.chars then
+		return
+	end
+	if not hint then
+		local word = self.dict:pickRandom(self.letter, self.used, self.rng)
+		if not word then
+			return
+		end
+		hint = { chars = Rules.chars(word), shown = 0 }
+		seat.hint = hint
+	end
+	hint.shown = hint.shown == 0 and math.max(2, math.ceil(#hint.chars / 2)) or #hint.chars
+	seat.boosts.hint = left - 1
+	self.remote:FireClient(player, {
+		type = "hint",
+		turnId = self.turnToken,
+		text = table.concat(hint.chars, "", 1, hint.shown),
+		length = #hint.chars,
+		left = left - 1,
+	})
+end
+
 function TableGame:hasPlayer(player)
 	for _, seat in self.seats do
 		if seat.player == player then
@@ -283,6 +346,12 @@ end
 -- Не увеличивает seq: клиент берёт его seq как текущий.
 function TableGame:stateFor(player)
 	local seat = self.current
+	local boosts = nil
+	for _, s in self.seats do
+		if s.player == player then
+			boosts = s.boosts
+		end
+	end
 	local tail = {}
 	for i = math.max(1, #self.chain - 4), #self.chain do
 		tail[#tail + 1] = self.chain[i]
@@ -299,8 +368,10 @@ function TableGame:stateFor(player)
 		letter = self.letter,
 		fromLetter = self.letterFrom,
 		deadline = self.deadline,
-		turnTime = self:_turnTime(),
+		turnTime = self.turnLength,
 		round = self.round,
+		bot = self.bot,
+		boosts = boosts,
 		seats = self:_snapshot(),
 		chainTail = tail,
 		words = #self.chain,
@@ -349,6 +420,8 @@ function TableGame:_playTurn(seat)
 	self.turnToken = turnCounter
 	local token = self.turnToken
 	seat.turnRejects = 0
+	seat.hint = nil
+	self.turnLength = turnTime
 	self.turnStart = workspace:GetServerTimeNow()
 	self.deadline = self.turnStart + turnTime
 
@@ -379,7 +452,7 @@ function TableGame:_playTurn(seat)
 	end
 	if self.turnResult == "word" then
 		self.turnsPlayed += 1
-		task.wait(Config.BETWEEN_TURNS)
+		task.wait(self.rules.BETWEEN_TURNS)
 		return
 	end
 	if self.turnResult == "left" then
@@ -396,7 +469,7 @@ function TableGame:_playTurn(seat)
 		seat.alive = false
 		self:_broadcast({ type = "eliminated", who = seat.name, whoIndex = seat.index })
 	end
-	task.wait(Config.BETWEEN_TURNS)
+	task.wait(self.rules.BETWEEN_TURNS)
 end
 
 function TableGame:run()
@@ -406,9 +479,18 @@ function TableGame:run()
 	self.used[startWord] = true
 	self.chain[1] = startWord
 	self:_advanceLetter(startWord)
-	self:_broadcast({ type = "start", startWord = startWord, seats = self:_snapshot(), center = self.center })
+	local startDelay = self.rules.START_DELAY
+	self:_broadcast({
+		type = "start",
+		startWord = startWord,
+		seats = self:_snapshot(),
+		center = self.center,
+		bot = self.bot,
+		startsIn = startDelay,
+		boosts = self.bot and { hint = self.rules.HINTS, time = self.rules.EXTRA_TIMES } or nil,
+	})
 	safeCall("onWord", self.onWord, startWord)
-	task.wait(1)
+	task.wait(startDelay or 1)
 
 	local idx = 0
 	while self.running and not self.exhausted and self:_aliveCount() > 1 do

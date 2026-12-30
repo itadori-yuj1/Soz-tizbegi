@@ -590,14 +590,14 @@ function MatchHud:showMenu(onPick, onBack)
 	self._overlay = win.root
 	StudKit.text(win.body, {
 		Name = "Subtitle",
-		Text = "Жаттығу (бот)",
+		Text = "Ботпен ойын: деңгейді таңда",
 		Color = StudKit.COLORS.muted,
 		Max = 20,
 		Position = UDim2.fromOffset(WINDOW_PAD, 14),
 		Size = UDim2.fromOffset(win.W - WINDOW_PAD * 2, 26),
 	})
 	local buttons = {}
-	for i, lv in { { "easy", "Оңай", "green" }, { "medium", "Орташа", "yellow" }, { "hard", "Қиын", "red" } } do
+	for i, lv in { { "easy", "Жеңіл", "green" }, { "medium", "Орта", "yellow" }, { "hard", "Қиын", "red" } } do
 		buttons[i] = { text = lv[2], theme = lv[3], cb = function()
 			onPick(lv[1])
 		end }
@@ -622,7 +622,9 @@ function MatchHud:showEnd(info)
 			self:_leavePressed()
 		end } }
 
-	local lines = (info.winner and 1 or 0) + 1 + (info.nextIn and 1 or 0)
+	-- партия с ботом: ещё очки и серия побед
+	local points = info.reward and info.reward.points
+	local lines = (info.winner and 1 or 0) + 1 + (points and 1 or 0) + (info.nextIn and 1 or 0)
 	local s = self:_windowSize()
 	local win = StudKit.window(self._gui, {
 		Name = "EndScreen",
@@ -649,9 +651,17 @@ function MatchHud:showEnd(info)
 	if info.winner then
 		line("Жеңімпаз: " .. info.winner, WHITE)
 	end
-	-- Заглушка наград: потом сюда придут реальные монеты/очки
+	if points then
+		line(("Ұпай: +%d · Жеңіс сериясы: %d"):format(points, info.reward.streak or 0), WHITE)
+	end
 	local coins = info.reward and info.reward.coins or 0
 	local rewardText = ("Марапат: +%d"):format(coins)
+	if points then
+		rewardText ..= " монета"
+	end
+	if info.reward and info.reward.capped then
+		rewardText ..= " · күндік шек"
+	end
 	if info.note then
 		rewardText ..= " · " .. info.note
 	end
