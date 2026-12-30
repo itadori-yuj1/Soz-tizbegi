@@ -6,6 +6,7 @@
 --   kb.Submitted:Connect(function(text) ... end)
 --   kb.Cleared:Connect(function() ... end) -- нажали «Тазарту»: поле пустое, пора убрать ошибку
 --   kb:setText("қал") -- «Көмек»: заменить набранное буквами подсказки
+--   kb:setPrefix("т") -- буква хода: стоит первой, «Өшіру» и «Тазарту» её не трогают
 --   kb:setEnabled(false) -- когда не твой ход
 --   local top = kb:layout(metrics) -- верхний край клавиатуры, от него считается поле ввода
 
@@ -37,7 +38,7 @@ local ROOMY = { row = 5, top = 7, bottom = 8 } -- отступы по верти
 local TIGHT = { row = 4, top = 5, bottom = 5 } -- телефон горизонтально
 local KEY_H_PORTRAIT, KEY_H_LANDSCAPE = 48, 44
 local COMPACT_KEY_MIN, COMPACT_KEY_MAX = 38, 46
-Keyboard.COMPACT_TOP = 126 -- px холста над клавиатурой, которые нужны экрану партии (MatchHud)
+Keyboard.COMPACT_TOP = 126 -- px холста над клавиатурой, которые нужны экрану партии (DuelHud)
 local BLEED = 80 -- фон продолжается ниже холста: под полоской «домой» нет щели
 
 local SLIDE = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
@@ -76,7 +77,7 @@ end
 
 function Keyboard.new(parent)
 	-- _pending: слово отправлено, ждём ответа сервера; повторная отправка и правка заблокированы
-	local self = setmetatable({ _text = "", _enabled = true, _shown = false, _rows = {}, _pending = false, _pendingToken = 0 }, Keyboard)
+	local self = setmetatable({ _text = "", _prefix = "", _enabled = true, _shown = false, _rows = {}, _pending = false, _pendingToken = 0 }, Keyboard)
 
 	local changed = Instance.new("BindableEvent")
 	local submitted = Instance.new("BindableEvent")
@@ -254,7 +255,7 @@ function Keyboard:_append(letter)
 end
 
 function Keyboard:_backspace()
-	if self._pending then
+	if self._pending or #self._text <= #self._prefix then
 		return
 	end
 	local pos = utf8.offset(self._text, -1)
@@ -269,8 +270,8 @@ end
 local PENDING_TIMEOUT = 1.5
 
 function Keyboard:_submit()
-	if self._pending or #self._text == 0 then
-		return
+	if self._pending or #self._text <= #self._prefix then
+		return -- кроме заданной буквы ничего не набрано
 	end
 	-- Текст НЕ стираем: при отказе игрок правит слово, а не набирает заново
 	self._pending = true
@@ -290,7 +291,7 @@ function Keyboard:resolve(accepted)
 	self._pending = false
 	self._pendingToken += 1
 	if accepted then
-		self:clear()
+		self:setPrefix("")
 	end
 end
 
@@ -298,7 +299,7 @@ function Keyboard:getText()
 	return self._text
 end
 
--- Заменить набранное целиком (буквы подсказки). Сразу можно править, очищать и отправлять
+-- Заменить набранное целиком (буквы подсказки, они начинаются с буквы хода). Сразу можно править, очищать и отправлять
 function Keyboard:setText(text)
 	self._pending = false
 	self._pendingToken += 1
@@ -306,8 +307,15 @@ function Keyboard:setText(text)
 	self:_refresh()
 end
 
+-- Стереть всё, кроме заданной буквы
 function Keyboard:clear()
-	self:setText("")
+	self:setText(self._prefix)
+end
+
+-- Новый ход: в поле только заданная буква. "" — ход чужой или партия закончилась
+function Keyboard:setPrefix(letter)
+	self._prefix = letter
+	self:clear()
 end
 
 function Keyboard:setEnabled(enabled)

@@ -1,16 +1,22 @@
--- HUD партии против бота. Окна (меню, результат) и баннер остаются в MatchHud.
+-- Экран партии, один для стола с людьми и для партии с ботом. Окна (меню, результат) и баннер — в MatchHud.
 --
--- Верх:  таймер-кольцо, «СӨЗ ТІЗБЕГІ» и чей ход, «X»; ниже по краям карточки сторон с сердцами.
---        На телефоне заголовок прижат вправо к «X»: середина экрана сверху остаётся лицу игрока или бота.
--- «Док»: слева данная буква, по центру слово плитками и строка ответа, справа «Көмек» и «+15 сек».
---        В свой ход док стоит над клавиатурой, в ход бота уезжает наверх и открывает сцену.
+-- Верх:  таймер-кольцо, «СӨЗ ТІЗБЕГІ» и чей ход, «X»; ниже по краям ники сторон с рядом мелких сердец, без плашек.
+--        На телефоне заголовок прижат вправо к «X»: середина экрана сверху остаётся лицу игрока или соперника.
+--        Слева всегда своя карточка («Сен»), справа соперники в порядке ходов, до трёх.
+-- «Док»: по центру слово плитками и строка ответа, справа «Көмек» и «+15 сек». Левый край свободен.
+--        Первая плитка — заданная буква, стереть её нельзя (это делает Keyboard:setPrefix).
+--        В свой ход док стоит над клавиатурой, в чужой уезжает наверх и открывает сцену.
+-- Начало партии: ходящий первым выбирает букву из четырёх крупных плиток, под ними таймер.
 -- Размеры в px холста (StudKit.screen). На телефоне верхний ряд стоит в топбаре Roblox (m.strip).
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
-local Rules = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("KazakhRules"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Rules = require(Shared:WaitForChild("KazakhRules"))
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
 local StudKit = require(script.Parent.StudKit)
 
@@ -31,10 +37,16 @@ local POP = TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 local LETTER_DELAY = 0.07 -- пауза между буквами слова соперника
 local MAX_LETTERS = 24
 local TILE_GAP = 4
+local MAX_CARDS = 4 -- мест за самым большим столом
+local CARD_GAP = 6
+local HEART_GAP = 1
+local FACE = 104 -- телефон: столько px в середине верха карточки не занимают, там лицо
+local MAX_PICKS = 4
+local PICK_GAP = 8
 
--- Док: ширина боковых колонок, высота, строка плиток, строка ответа, кнопки, буква
-local PHONE = { margin = 12, side = 126, h = 124, tileY = 55, tile = 40, statusY = 98, status = 25, buttonY = 38, buttonH = 41, letterY = 38, caption = 17, badge = 64, card = 34 }
-local WIDE = { margin = 12, side = 168, h = 116, tileY = 8, tile = 60, statusY = 78, status = 32, buttonY = 0, buttonH = 54, letterY = 0, caption = 22, badge = 90, card = 48 }
+-- Док: ширина боковых колонок, высота, строка плиток, строка ответа, кнопки. pick, pickTimer: плитка выбора и таймер под ней
+local PHONE = { margin = 12, side = 126, h = 124, tileY = 55, tile = 40, statusY = 98, status = 25, buttonY = 38, buttonH = 41, pick = 62, pickTimer = 66, card = 34, name = 14, heart = 15, row = 34, rowName = 12, rowHeart = 11 }
+local WIDE = { margin = 12, side = 168, h = 116, tileY = 8, tile = 60, statusY = 78, status = 32, buttonY = 0, buttonH = 54, pick = 104, pickTimer = 110, card = 48, name = 18, heart = 22, row = 36, rowName = 16, rowHeart = 15 }
 local WIDE_COLUMN = 860
 
 -- ===== детали =====
@@ -91,7 +103,7 @@ local function ring(parent)
 	end
 end
 
--- Сердце: красный кружок виден, только пока картинка не загрузилась
+-- Сердце. Красный кружок виден, только пока картинка не загрузилась. Потерянная жизнь гаснет, но место за ней остаётся
 local function heart(parent, order)
 	local holder = make("Frame", { Name = "Heart", BackgroundTransparency = 1, LayoutOrder = order }, parent)
 	local dot = make("Frame", {
@@ -111,6 +123,10 @@ local function heart(parent, order)
 		Size = UDim2.fromScale(1, 1),
 		ZIndex = 2,
 	}, holder)
+	dot.Visible = not image.IsLoaded
+	image:GetPropertyChangedSignal("IsLoaded"):Connect(function()
+		dot.Visible = not image.IsLoaded
+	end)
 	return { holder = holder, dot = dot, image = image }
 end
 
@@ -135,11 +151,17 @@ function DuelHud.new(canvas)
 		_letter = "",
 		_hint = nil, -- { text, length }
 		_mine = false, -- сейчас ход игрока
-		_lives = {},
+		_picking = false, -- игрок выбирает первую букву
+		_picks = nil, -- буквы на выбор
+		_onPick = nil,
+		_pickTop = 0, -- просвет между плитками и таймером, px холста
+		_pickBottom = 0,
+		_count = 2, -- сколько сторон в партии
+		_cardOf = {}, -- [номер места на сервере] = номер карточки
+		_who = "", -- чей сейчас ход (для подписей)
 		_boosts = { hint = 0, time = 0 },
 		_statusToken = 0,
 		_wordToken = 0,
-		_countToken = 0,
 		_onLeave = nil,
 		_onBoost = nil,
 	}, DuelHud)
@@ -163,54 +185,36 @@ function DuelHud.new(canvas)
 		end,
 	})
 
-	-- карточки сторон: 1 — игрок, 2 — бот
+	-- стороны: 1 — игрок, дальше соперники. Ник и под ним ряд сердец, один вид для людей и бота
 	self._cards = {}
-	for i = 1, 2 do
-		local card = StudKit.inset(root, { Name = "Seat" .. i })
+	for i = 1, MAX_CARDS do
+		local card = make("Frame", { Name = "Seat" .. i, BackgroundTransparency = 1 }, root)
 		local name = make("TextLabel", {
 			Name = "PlayerName",
 			BackgroundTransparency = 1,
 			FontFace = StudKit.FONT,
 			TextColor3 = WHITE,
-			TextTruncate = Enum.TextTruncate.AtEnd,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			ZIndex = 2,
+			TextTruncate = Enum.TextTruncate.AtEnd, -- длинный ник обрезается, а не мельчает
 		}, card)
-		local lives = make("Frame", { Name = "Lives", BackgroundTransparency = 1, ZIndex = 2 }, card)
+		local outline = make("UIStroke", {
+			Color = StudKit.COLORS.textStroke,
+			Thickness = 2,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+		}, name)
+		local lives = make("Frame", { Name = "Lives", BackgroundTransparency = 1 }, card)
 		make("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
-			HorizontalAlignment = Enum.HorizontalAlignment.Right,
+			HorizontalAlignment = Enum.HorizontalAlignment.Center,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
 			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 2),
+			Padding = UDim.new(0, HEART_GAP),
 		}, lives)
-		local glow = StudKit.stroke(card, GOLD, 3)
-		glow.Name = "Active"
-		glow.Enabled = false
-		self._cards[i] = { frame = card, name = name, lives = lives, hearts = {}, glow = glow }
+		self._cards[i] = { frame = card, name = name, outline = outline, lives = lives, hearts = {} }
 	end
 
 	-- док
 	local dock = make("Frame", { Name = "Dock", BackgroundTransparency = 1 }, root)
 	self._dock = dock
-	self._letterBox = make("Frame", { Name = "GivenLetter", BackgroundTransparency = 1 }, dock)
-	self._caption = StudKit.text(self._letterBox, { Name = "Caption", Text = "БЕРІЛГЕН ӘРІП", Max = 18 })
-	local badge = make("Frame", { Name = "Badge", BackgroundColor3 = WHITE, BorderSizePixel = 0 }, self._letterBox)
-	StudKit.corner(badge, 8)
-	StudKit.gradient(badge, StudKit.THEMES.yellow.face)
-	StudKit.stroke(badge, StudKit.THEMES.yellow.edge, 3)
-	self._badgeFrame = badge
-	self._badge = StudKit.text(badge, {
-		Name = "Letter",
-		Max = 64,
-		Thickness = 3,
-		Stroke = StudKit.THEMES.yellow.text,
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.48),
-		Size = UDim2.fromScale(0.9, 0.86),
-		ZIndex = 2,
-	})
-
 	self._word = make("Frame", { Name = "WordField", BackgroundTransparency = 1 }, dock)
 	self._tiles = {}
 	for i = 1, MAX_LETTERS do
@@ -263,6 +267,29 @@ function DuelHud.new(canvas)
 		self._boostButtons[i] = { kind = kind, text = b[2], button = button }
 	end
 
+	-- выбор первой буквы
+	self._pickCaption = StudKit.text(root, { Name = "PickCaption", Text = "Бірінші әріпті таңда:", Max = 34, Thickness = 2.5 })
+	self._pickTiles = {}
+	for i = 1, MAX_PICKS do
+		local tile = make("TextButton", {
+			Name = "Pick" .. i,
+			AutoButtonColor = false,
+			BackgroundColor3 = WHITE,
+			BorderSizePixel = 0,
+			FontFace = StudKit.FONT,
+			TextColor3 = INK,
+			TextScaled = true,
+		}, root)
+		make("UIPadding", { PaddingTop = UDim.new(0.1, 0), PaddingBottom = UDim.new(0.1, 0) }, tile)
+		StudKit.corner(tile, 8)
+		StudKit.stroke(tile, INK, 3)
+		tile.Activated:Connect(function()
+			self:_choose(i)
+		end)
+		self._pickTiles[i] = tile
+	end
+	self:_showPicks(nil)
+
 	self._conn = RunService.RenderStepped:Connect(function()
 		self:_tick()
 	end)
@@ -288,15 +315,13 @@ function DuelHud:layout(m, keyboardTop)
 		local y = s.y + (s.h - h) / 2
 		local right = s.x + s.w - g.margin
 		StudKit.place(self._leave, right - 46, y, 46, h)
-		StudKit.place(self._timer, s.x + 8, y, h, h)
+		self._timerAt = { s.x + 8, y, h, h }
 		local tx = s.x + 8 + h + 8
 		local tw = right - 46 - 8 - tx
 		self._title.TextXAlignment, self._turn.TextXAlignment = Enum.TextXAlignment.Right, Enum.TextXAlignment.Right
 		StudKit.place(self._title, tx, y, tw, h * 0.42)
 		StudKit.place(self._turn, tx, y + h * 0.42, tw, h * 0.58)
 		self._topEnd = 2
-		StudKit.place(self._cards[1].frame, x, 2, g.side, g.card)
-		StudKit.place(self._cards[2].frame, x + w - g.side, 2, g.side, g.card)
 	else
 		-- заголовок по центру, слева от него таймер; на узком экране карточки уходят под заголовок
 		local narrow = w < 800
@@ -305,20 +330,11 @@ function DuelHud:layout(m, keyboardTop)
 		self._title.TextXAlignment, self._turn.TextXAlignment = Enum.TextXAlignment.Center, Enum.TextXAlignment.Center
 		StudKit.place(self._title, hx, 6, headW, 30)
 		StudKit.place(self._turn, hx, 38, headW, 28)
-		StudKit.place(self._timer, hx - 72, 4, 64, 64)
+		self._timerAt = { hx - 72, 4, 64, 64 }
 		StudKit.place(self._leave, m.W - g.margin - 50, 8, 50, 50)
-		local cardY = narrow and 78 or 12
-		StudKit.place(self._cards[1].frame, x, cardY, g.side, g.card)
-		local cx = x + w - g.side
-		if not narrow then
-			cx = math.min(cx, m.W - g.margin - 50 - 12 - g.side)
-		end
-		StudKit.place(self._cards[2].frame, cx, cardY, g.side, g.card)
 		self._topEnd = narrow and 134 or 78
 	end
-	for _, card in self._cards do
-		self:_layoutCard(card, g)
-	end
+	self:_layoutCards()
 
 	-- док: колонки по краям, слово между ними; в узком окне слово занимает свою строку
 	self._stacked = w < 600
@@ -328,9 +344,6 @@ function DuelHud:layout(m, keyboardTop)
 	if self._stacked then
 		wordX, wordW, dy = 0, w, 120
 	end
-	StudKit.place(self._letterBox, 0, g.letterY, g.side, g.caption + 3 + g.badge)
-	StudKit.place(self._caption, 0, 0, g.side, g.caption)
-	StudKit.place(self._badgeFrame, (g.side - g.badge) / 2, g.caption + 3, g.badge, g.badge)
 	StudKit.place(self._word, wordX, g.tileY + dy, wordW, g.tile)
 	StudKit.place(self._status, wordX, g.statusY + dy, wordW, g.status)
 	self._wordW = wordW
@@ -339,19 +352,76 @@ function DuelHud:layout(m, keyboardTop)
 	end
 	self._dockH = dockH
 	self:_placeDock(false)
+	self:_placePicks()
 	if self._last then
 		self:_render(table.unpack(self._last, 1, 3)) -- экран повернули: то же слово в новой раскладке
 	end
 end
 
-function DuelHud:_layoutCard(card, g)
-	local heartSize = g.card - (g.card > 40 and 12 or 14)
-	local livesW = 2 * heartSize + 2
-	StudKit.place(card.lives, g.side - livesW - 5, 0, livesW, g.card)
-	StudKit.place(card.name, 8, 0, g.side - livesW - 16, g.card)
-	card.name.TextSize = g.card > 40 and 20 or 14
-	for _, h in card.hearts do
-		h.holder.Size = UDim2.fromOffset(heartSize, heartSize)
+-- Плитки выбора по центру, таймер под ними: между ними остаётся лицо игрока. Иначе таймер на своём месте в верхнем ряду
+function DuelHud:_placePicks()
+	local m, g = self._m, self._g
+	if not m then
+		return
+	end
+	if not self._picking then
+		StudKit.place(self._timer, table.unpack(self._timerAt))
+		return
+	end
+	local n = #self._picks
+	local size = math.min(g.pick, (m.W - 2 * g.margin - (n - 1) * PICK_GAP) / n)
+	local top = m.compact and 72 or m.H * 0.28
+	local left = (m.W - n * size - (n - 1) * PICK_GAP) / 2
+	for i = 1, n do
+		StudKit.place(self._pickTiles[i], left + (i - 1) * (size + PICK_GAP), top, size, size)
+	end
+	local captionH = m.compact and 28 or 40
+	local captionW = math.min(m.W - 2 * g.margin, 440)
+	StudKit.place(self._pickCaption, (m.W - captionW) / 2, top - captionH - 6, captionW, captionH)
+	local timerY = m.H - g.pickTimer - (m.compact and 16 or m.H * 0.14)
+	StudKit.place(self._timer, (m.W - g.pickTimer) / 2, timerY, g.pickTimer, g.pickTimer)
+	self._pickTop, self._pickBottom = top + size, timerY
+end
+
+-- Своя сторона слева. Один соперник справа, над «Көмек» и «+15 сек».
+-- Двое-трое ещё мельче: в ряд, а на мониторе столбиком под «X»
+function DuelHud:_layoutCards()
+	local m, g = self._m, self._g
+	if not m then
+		return
+	end
+	local x, w, rivals = self._x, self._w, self._count - 1
+	local column = not m.compact and w >= 800
+	local y = m.compact and 2 or column and 12 or 78
+	local last = x + w
+	local beforeLeave = column and math.min(last, m.W - g.margin - 50 - 12) or last
+	self:_layoutCard(1, x, y, g.side, false)
+	if rivals == 1 then
+		self:_layoutCard(2, beforeLeave - g.side, y, g.side, false)
+	elseif column then
+		for i = 1, rivals do
+			self:_layoutCard(i + 1, (i == 1 and beforeLeave or last) - g.side, y + (i - 1) * (g.row + CARD_GAP), g.side, true)
+		end
+	else
+		local room = m.compact and (w - FACE) / 2 or w - g.side - CARD_GAP
+		local cw = math.min(g.side, (room - (rivals - 1) * CARD_GAP) / rivals)
+		for i = 1, rivals do
+			self:_layoutCard(i + 1, last - (rivals - i + 1) * (cw + CARD_GAP) + CARD_GAP, y, cw, true)
+		end
+	end
+end
+
+-- small: соперников несколько, ник и сердца мельче
+function DuelHud:_layoutCard(i, x, y, w, small)
+	local card, g = self._cards[i], self._g
+	local h = small and g.row or g.card
+	local heartSize = small and g.rowHeart or g.heart
+	StudKit.place(card.frame, x, y, w, h)
+	StudKit.place(card.name, 0, 0, w, h - heartSize - 2)
+	StudKit.place(card.lives, 0, h - heartSize - 1, w, heartSize)
+	card.name.TextSize = small and g.rowName or g.name
+	for _, one in card.hearts do
+		one.holder.Size = UDim2.fromOffset(heartSize, heartSize)
 	end
 end
 
@@ -382,6 +452,9 @@ function DuelHud:covered()
 	local m = self._m
 	local above = -m.strip.y -- полоса Roblox над холстом
 	local total = m.H + above
+	if self._picking then
+		return (above + self._pickTop) / total, (m.H - self._pickBottom) / total -- лицо между плитками и таймером
+	end
 	if self._mine then
 		-- лицо игрока встаёт в просвет: на ПК между заголовком и доком, на телефоне от верха экрана до плиток
 		if m.compact then
@@ -484,17 +557,17 @@ function DuelHud:_showWord(word, color, reveal)
 	end)
 end
 
--- «...» вместо слова, пока соперник думает
-function DuelHud:_showThinking()
+-- Пока соперник думает: заданная буква и «...» после неё
+function DuelHud:_showThinking(letter)
 	self._wordToken += 1
 	local token = self._wordToken
-	self:_render({ { text = "•" }, { text = "•" }, { text = "•" } })
+	self:_render({ { text = letter }, { text = "•" }, { text = "•" }, { text = "•" } })
 	task.spawn(function()
 		local step = 0
 		while self._wordToken == token and self.root.Visible do
 			step = step % 3 + 1
 			for i = 1, 3 do
-				self._tiles[i].label.TextTransparency = i <= step and 0 or 0.8
+				self._tiles[i + 1].label.TextTransparency = i <= step and 0 or 0.8
 			end
 			task.wait(0.35)
 		end
@@ -555,28 +628,58 @@ end
 
 -- ===== стороны и усиления =====
 
-function DuelHud:_setSeats(seats)
-	for i, card in self._cards do
-		local s = seats[i]
-		if not s then
-			continue
+-- Новая партия: кто на какой карточке и сколько сердец. seats — места сервера, у всех игроков в одном порядке
+function DuelHud:_setTable(seats, maxLives)
+	local me = 1
+	for i, s in seats do
+		if s.userId == Players.LocalPlayer.UserId then
+			me = i
 		end
-		card.name.Text = i == 1 and "Сен" or s.name
-		for k = #card.hearts + 1, s.lives do
+	end
+	self._count = math.clamp(#seats, 2, MAX_CARDS)
+	self._cardOf = {}
+	for i in seats do
+		self._cardOf[i] = (i - me) % #seats + 1 -- после своей карточки идут те, кто ходит следом
+	end
+	for i, card in self._cards do
+		card.frame.Visible = i <= #seats
+		for k = #card.hearts, maxLives + 1, -1 do
+			card.hearts[k].holder:Destroy()
+			card.hearts[k] = nil
+		end
+		for k = #card.hearts + 1, maxLives do
 			card.hearts[k] = heart(card.lives, k)
 		end
-		for k, h in card.hearts do
-			setHeart(h, k <= s.lives)
-		end
-		self._lives[i] = s.lives
-		self:_layoutCard(card, self._g)
 	end
-	self._botName = seats[2] and seats[2].name or ""
+	self:_layoutCards()
 end
 
+function DuelHud:_setSeats(seats)
+	for i, s in seats do
+		local index = self._cardOf[i]
+		local card = self._cards[index]
+		if not card then
+			continue
+		end
+		card.name.Text = index == 1 and "Сен" or s.name -- ник только для показа: места различаются номером
+		for k, h in card.hearts do
+			setHeart(h, s.alive ~= false and k <= s.lives)
+		end
+		self:_setOut(card, s.alive == false)
+	end
+end
+
+-- Выбыл или вышел: ник гаснет вслед за сердцами
+function DuelHud:_setOut(card, out)
+	card.name.TextTransparency = out and 0.5 or 0
+	card.outline.Transparency = out and 0.5 or 0
+end
+
+-- Чей ход: ник золотой. index: номер места на сервере, nil — ничей
 function DuelHud:_setActive(index)
+	local active = index and self._cardOf[index]
 	for i, card in self._cards do
-		card.glow.Enabled = i == index
+		card.name.TextColor3 = i == active and GOLD or WHITE
 	end
 end
 
@@ -594,6 +697,11 @@ function DuelHud:setLeaveHandler(fn)
 	self._onLeave = fn
 end
 
+-- fn(letter): игрок выбрал первую букву
+function DuelHud:setPickHandler(fn)
+	self._onPick = fn
+end
+
 -- fn(kind): "hint" | "time"
 function DuelHud:setBoostHandler(fn)
 	self._onBoost = fn
@@ -606,47 +714,88 @@ function DuelHud:_begin(p)
 	self._typed, self._hint = "", nil
 	self._boosts = table.clone(p.boosts or { hint = 0, time = 0 })
 	self:_stopTimer()
+	self:_setTable(p.seats, p.bot and Config.BOT_MATCH.LIVES or Config.LIVES)
 	self:_setSeats(p.seats)
+end
+
+-- Плитки выбора: letters = nil — убрать
+function DuelHud:_showPicks(letters)
+	self._picking, self._picks, self._chosen = letters ~= nil, letters, nil
+	self._pickCaption.Visible = self._picking
+	for i, tile in self._pickTiles do
+		local letter = letters and letters[i]
+		tile.Visible = letter ~= nil
+		tile.Text = letter and Rules.upper(letter) or ""
+		tile.BackgroundColor3 = WHITE
+		tile.BackgroundTransparency, tile.TextTransparency = 0, 0
+	end
+	self._dock.Visible = not self._picking
+	self:_placePicks()
+end
+
+function DuelHud:_choose(index)
+	if not self._picking or self._chosen or not self._onPick then
+		return
+	end
+	self._chosen = index
+	KeySoundPlayer.PlayKey()
+	for i, tile in self._pickTiles do
+		if i == index then
+			tile.BackgroundColor3 = GREEN
+		else
+			tile.BackgroundTransparency, tile.TextTransparency = 0.5, 0.5
+		end
+	end
+	self._onPick(self._picks[index]) -- дальше ждём ход от сервера
+end
+
+-- Первая буква партии: выбирает тот, кто ходит первым, остальные видят его варианты
+function DuelHud:onPick(p, mine)
+	self._mine = false
+	self._wordToken += 1
+	self._turnTime = p.pickTime
+	self._deadline = p.deadline
+	self._lastTickSecond = nil
+	self:_setSeats(p.seats)
+	self:_setActive(p.whoIndex)
+	self._who = p.seats[p.whoIndex].name
+	self._turn.Text = mine and "Сөз кезегі: Сенде" or "Сөз кезегі: " .. self._who
+	self:_refreshBoosts()
+	self:_placeDock(false)
+	self:_showPicks(mine and p.options or nil)
+	local cells = {}
+	for i, letter in mine and {} or p.options do
+		cells[i] = { text = letter, ghost = true }
+	end
+	self:_render(cells)
+	self:_setPrompt(mine and "" or self._who .. " әріп таңдап жатыр")
 end
 
 function DuelHud:onStart(p)
 	self._mine = false
+	self:_showPicks(nil)
 	self:_begin(p)
 	self:_setActive(nil)
 	self:_refreshBoosts()
 	self:_placeDock(false)
-	self._letterBox.Visible = false
-	self:_showWord(p.startWord, nil, true)
-	self:_setPrompt("Бастапқы сөз", GOLD)
-	self._countToken += 1
-	local token = self._countToken
-	task.spawn(function()
-		local total = p.startsIn or 1
-		self._turn.Text = "Ойын басталады"
-		for t = total, 1, -1 do
-			if self._countToken ~= token then
-				return
-			end
-			self._setTimer(t / total, GOLD, tostring(t))
-			task.wait(1)
-		end
-	end)
+	self:_render({})
+	self:_setPrompt("")
+	self._turn.Text = "Ойын басталады"
 end
 
 function DuelHud:onTurn(p, mine)
-	self._countToken += 1
 	self._wordToken += 1
 	self._mine = mine
-	self._typed, self._hint = "", nil
+	self:_showPicks(nil)
 	self._letter = p.letter
+	self._typed, self._hint = mine and p.letter or "", nil
 	self._turnTime = math.max(p.turnTime, 1)
 	self._deadline = p.deadline
 	self._lastTickSecond = nil
 	self:_setSeats(p.seats)
 	self:_setActive(p.whoIndex)
-	self._letterBox.Visible = true
-	self._badge.Text = Rules.upper(p.letter)
-	self._turn.Text = mine and "Сөз кезегі: Сенде" or "Сөз кезегі: " .. self._botName
+	self._who = p.seats[p.whoIndex].name
+	self._turn.Text = mine and "Сөз кезегі: Сенде" or "Сөз кезегі: " .. self._who
 	self:_refreshBoosts()
 	self:_placeDock(true)
 	local letter = Rules.upper(p.letter)
@@ -659,8 +808,8 @@ function DuelHud:onTurn(p, mine)
 			self:_setPrompt(("«%s» әрпінен басталатын сөз жаз"):format(letter))
 		end
 	else
-		self:_showThinking()
-		self:_setPrompt(self._botName .. " ойланып жатыр")
+		self:_showThinking(p.letter)
+		self:_setPrompt(self._who .. " ойланып жатыр")
 	end
 end
 
@@ -672,6 +821,7 @@ function DuelHud:applyState(p, mine)
 		self:onTurn(p, mine)
 	else
 		self._mine = false
+		self:_showPicks(nil)
 		self:_refreshBoosts()
 		self:_placeDock(false)
 		self:_showWord(p.chainTail and p.chainTail[#p.chainTail] or "")
@@ -688,22 +838,23 @@ function DuelHud:setInput(text)
 	self:_renderInput()
 end
 
-function DuelHud:onWord(word, mine)
+-- by: кто назвал слово (для подписи)
+function DuelHud:onWord(word, mine, by)
 	self:_stopTimer()
 	self._typed = ""
 	if mine then
-		-- ход закрыт, но док остаётся на месте до хода бота: видно, что слово принято
+		-- ход закрыт, но док остаётся на месте до хода соперника: видно, что слово принято
 		self:_showWord(word, GREEN)
 		self:_setPrompt("✓ ДҰРЫС!", GREEN)
 	else
 		self:_showWord(word, nil, true)
-		self:_setPrompt(self._botName .. " жауап берді", GOLD)
+		self:_setPrompt(by .. " жауап берді", GOLD)
 	end
 end
 
--- «Тазарту»: поле уже пустое, убираем ошибку и места подсказки. Её буквы остаются в строке под полем
+-- «Тазарту»: в поле уже только заданная буква, убираем ошибку и места подсказки. Её буквы остаются в строке под полем
 function DuelHud:onCleared()
-	self._typed, self._hint = "", nil
+	self._typed, self._hint = self._letter, nil
 	self:_renderInput()
 	if self._errorToken == self._statusToken then
 		self:_setStatus(self._prompt or "", self._promptColor)
@@ -728,8 +879,8 @@ function DuelHud:onTimeout(index, lives)
 	self._wordToken += 1
 	self:_render({})
 	self:_setPrompt("Уақыт бітті", RED)
-	self._lives[index] = lives
-	local h = self._cards[index] and self._cards[index].hearts[lives + 1]
+	local card = self._cards[self._cardOf[index]]
+	local h = card and card.hearts[lives + 1]
 	if h then
 		local scale = h.holder:FindFirstChildOfClass("UIScale") or make("UIScale", {}, h.holder)
 		scale.Scale = 1.7
@@ -738,13 +889,23 @@ function DuelHud:onTimeout(index, lives)
 	end
 end
 
--- «+15 сек» сработало
+-- Жизни кончились
+function DuelHud:onEliminated(index)
+	local card = self._cards[self._cardOf[index]]
+	if card then
+		self:_setOut(card, true)
+	end
+end
+
+-- «+15 сек» сработало. Приходит всем за столом, но остаток меняется только у того, кто нажал
 function DuelHud:onTime(p)
 	self._deadline = p.deadline
 	self._turnTime = math.max(p.turnTime, 1)
 	self._lastTickSecond = nil
-	self._boosts.time = p.left
-	self:_refreshBoosts()
+	if self._mine then
+		self._boosts.time = p.left
+		self:_refreshBoosts()
+	end
 	self:_setStatus("+15 сек", GREEN, 1.2)
 end
 
@@ -760,10 +921,10 @@ function DuelHud:onHint(p)
 end
 
 function DuelHud:hide()
-	self._countToken += 1
 	self._wordToken += 1
 	self:_stopTimer()
 	self._mine = false
+	self:_showPicks(nil)
 	self.root.Visible = false
 end
 

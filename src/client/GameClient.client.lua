@@ -30,6 +30,7 @@ local buyPack = remotes:WaitForChild("BuyPack")
 local equipPack = remotes:WaitForChild("EquipPack")
 local requestState = remotes:WaitForChild("RequestState")
 local useBoost = remotes:WaitForChild("UseBoost")
+local pickLetter = remotes:WaitForChild("PickLetter")
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "SozTizbegi"
@@ -70,8 +71,8 @@ local function setMatchChrome(inMatch)
 end
 
 local screen = StudKit.screen(gui)
-local hud = MatchHud.new(screen.canvas) -- стол с людьми, меню и окно результата
-local duel = DuelHud.new(screen.canvas) -- партия с ботом
+local hud = MatchHud.new(screen.canvas) -- баннер, меню и окно результата
+local duel = DuelHud.new(screen.canvas) -- экран партии: и с людьми, и с ботом
 local keyboard = Keyboard.new(screen.canvas) -- ввод показывает HUD партии
 
 local REJECT_TEXT = {
@@ -116,30 +117,54 @@ local function refreshLobbyUi()
 end
 
 keyboard.Changed:Connect(function(text)
-	if mode == "practice" then
-		duel:setInput(text)
-	else
-		hud:setInput(text)
-	end
+	duel:setInput(text)
 end)
 
 -- «Тазарту»: поле пустое, красная ошибка про старое слово больше не нужна
 keyboard.Cleared:Connect(function()
-	if mode == "practice" then
-		duel:onCleared()
-	else
-		hud:onCleared()
-	end
+	duel:onCleared()
 end)
 
--- Ракурс партии с ботом. Камере нужна открытая часть экрана: в ход игрока низ закрыт клавиатурой.
-local function duelShot(name)
+-- Ракурс партии. Камере нужна открытая часть экрана: в ход игрока низ закрыт клавиатурой.
+-- rival: UserId соперника, чей ход (у бота nil)
+local function duelShot(name, rival)
 	if name == "EndCam" then
 		TableCamera.setCovered(0, 0)
 	else
 		TableCamera.setCovered(duel:covered())
 	end
-	TableCamera.shot(name)
+	TableCamera.shot(name, rival)
+end
+
+-- Имена соперников уже есть на карточках: над головой они попадали бы под верхний статус.
+-- Меняется только у этого игрока и только на время партии.
+local hiddenNames = {} -- [Humanoid] = прежний DisplayDistanceType
+local function hideName(hum)
+	if hum and hiddenNames[hum] == nil then
+		hiddenNames[hum] = hum.DisplayDistanceType
+		hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	end
+end
+
+local function hideRivalNames(p)
+	for _, seat in p.seats do
+		local rival = seat.userId and seat.userId ~= player.UserId and Players:GetPlayerByUserId(seat.userId)
+		hideName(rival and rival.Character and rival.Character:FindFirstChildOfClass("Humanoid"))
+	end
+	local botSeat = p.bot and p.bot.seat
+	local folder = botSeat and workspace:FindFirstChild("SozBots")
+	for _, model in folder and folder:GetChildren() or {} do
+		if (model:GetPivot().Position - botSeat).Magnitude < 5 then
+			hideName(model:FindFirstChildOfClass("Humanoid"))
+		end
+	end
+end
+
+local function restoreNames()
+	for hum, was in hiddenNames do
+		hum.DisplayDistanceType = was
+	end
+	table.clear(hiddenNames)
 end
 
 -- Магазин: клиент только просит, сервер решает
@@ -175,9 +200,9 @@ local function backToLobby()
 	waitingAlone = false
 	currentTurnId = nil
 	setMatchChrome(false)
+	restoreNames()
 	TableCamera.release()
 	hud:hideOverlay()
-	hud:hideHUD()
 	hud:setBanner(nil)
 	duel:hide()
 	keyboard:setShown(false)
@@ -230,9 +255,9 @@ screen.onLayout(function(m)
 	shop:layout(m)
 	profileUi:layout(m)
 	local keyboardTop = keyboard:layout(m) -- поле ввода отсчитывается от верха клавиатуры
-	hud:layout(m, keyboardTop)
+	hud:layout(m)
 	duel:layout(m, keyboardTop)
-	if mode == "practice" and inGame then
+	if inGame then
 		TableCamera.setCovered(duel:covered())
 	end
 	refreshLobbyUi()
@@ -258,23 +283,17 @@ duel:setBoostHandler(function(kind)
 	end
 end)
 
+duel:setPickHandler(function(letter)
+	if currentTurnId then
+		pickLetter:FireServer(currentTurnId, letter)
+	end
+end)
+
 keyboard.Submitted:Connect(function(text)
 	if currentTurnId then
 		submitWord:FireServer(currentTurnId, text)
 	end
 end)
-
--- Имя бота уже есть на его карточке: над головой оно попадало бы под верхний статус.
--- Меняется только у этого игрока, остальные в лобби имя видят.
-local function hideBotName(seatPosition)
-	local folder = workspace:FindFirstChild("SozBots")
-	for _, model in folder and folder:GetChildren() or {} do
-		local hum = model:FindFirstChildOfClass("Humanoid")
-		if hum and (model:GetPivot().Position - seatPosition).Magnitude < 5 then
-			hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-		end
-	end
-end
 
 -- Общая подготовка экрана к партии (и по событию start, и по снимку state)
 local function enterMatch(p)
@@ -286,26 +305,33 @@ local function enterMatch(p)
 	profileUi:close()
 	hud:hideOverlay()
 	hud:setBanner(nil)
-	keyboard:clear()
+	keyboard:setPrefix("")
 	keyboard:setEnabled(false)
 	refreshLobbyUi()
-	if p.bot then
-		if p.center and p.bot.seat then
-			TableCamera.duel({ center = p.center, botSeat = p.bot.seat })
-			hideBotName(p.bot.seat)
-		end
-	else
-		keyboard:setShown(true)
-		if p.center then
-			TableCamera.focus(p.center)
-		end
+	hideRivalNames(p)
+	-- без стола (для тренировки не нашлось свободного) камера остаётся обычной
+	if p.center and (not p.bot or p.bot.seat) then
+		TableCamera.duel({ center = p.center, botSeat = p.bot and p.bot.seat })
 	end
 end
 
 -- Чей ход: клавиатура выезжает только на свой, камера меняет ракурс вместе с ней
-local function duelTurn(mine)
+local function duelTurn(p, mine)
 	keyboard:setShown(mine, true)
-	duelShot(mine and "PlayerTurnCam" or "BotTurnCam")
+	if mine then
+		duelShot("PlayerTurnCam")
+	else
+		duelShot("BotTurnCam", p.whoId)
+	end
+end
+
+-- Выбор первой буквы: клавиатуры нет, выбирающий виден так же, как в свой ход
+local function duelPick(p)
+	currentTurnId = p.turnId
+	local mine = p.whoId == player.UserId
+	keyboard:setShown(false, true)
+	duel:onPick(p, mine)
+	duelShot(mine and "PlayerTurnCam" or "BotTurnCam", p.whoId)
 end
 
 -- true, если событие надо пропустить (дубль или старое)
@@ -353,6 +379,7 @@ tableState.OnClientEvent:Connect(function(p)
 				task.delay(math.max(endShownAt + RESULT_HOLD - os.clock(), 0), function()
 					if waitingAlone and mode == "table" then
 						hud:closeOverlay("EndScreen")
+						TableCamera.release() -- играть пока не с кем: обзор снова у игрока
 					end
 				end)
 			end
@@ -364,16 +391,11 @@ tableState.OnClientEvent:Connect(function(p)
 		end
 	elseif p.type == "start" then
 		currentTurnId = nil
-		if p.bot then
-			mode = "practice"
-			keyboard:setShown(false, true)
-			enterMatch(p)
-			duel:onStart(p)
-			duelShot("SeatCam")
-		else
-			enterMatch(p)
-			hud:onStart(p.startWord, p.seats)
-		end
+		mode = p.bot and "practice" or "table"
+		keyboard:setShown(false, true)
+		enterMatch(p)
+		duel:onStart(p)
+		duelShot("SeatCam")
 	elseif p.type == "state" then
 		if not p.running then
 			return
@@ -384,30 +406,29 @@ tableState.OnClientEvent:Connect(function(p)
 		end
 		currentTurnId = p.turnId
 		local mine = p.open and p.whoId == player.UserId
-		if p.bot then
-			duel:applyState(p, mine)
-			duelTurn(mine)
-		else
-			hud:applyState(p)
-		end
+		keyboard:setPrefix(mine and p.letter or "")
+		duel:applyState(p, mine)
 		keyboard:setEnabled(mine)
+		if p.options then
+			duelPick(p)
+		else
+			duelTurn(p, mine)
+		end
+	elseif p.type == "pick" then
+		duelPick(p)
 	elseif p.type == "turn" then
 		currentTurnId = p.turnId
-		keyboard:clear() -- новый ход: никаких букв от прошлого хода
 		local mine = p.whoId == player.UserId
-		if mode == "practice" then
-			duel:onTurn(p, mine)
-			duelTurn(mine)
-		else
-			hud:onTurn(p)
-		end
+		keyboard:setPrefix(mine and p.letter or "") -- новый ход: никаких букв от прошлого хода
+		duel:onTurn(p, mine)
+		duelTurn(p, mine)
 		keyboard:setEnabled(mine)
 	elseif p.type == "time" then
-		if mode == "practice" and p.turnId == currentTurnId then
+		if p.turnId == currentTurnId then
 			duel:onTime(p)
 		end
 	elseif p.type == "hint" then
-		if mode == "practice" and p.turnId == currentTurnId then
+		if p.turnId == currentTurnId then
 			keyboard:setText(p.text) -- вместо прошлого, возможно неверного, слова
 			duel:onHint(p)
 		end
@@ -428,11 +449,7 @@ tableState.OnClientEvent:Connect(function(p)
 			keyboard:resolve(true)
 		end
 		local mine = p.byId == player.UserId -- по UserId: DisplayName не уникален, у бота byId = nil
-		if mode == "practice" then
-			duel:onWord(p.word, mine)
-		else
-			hud:onWord(p.by, p.word, mine)
-		end
+		duel:onWord(p.word, mine, p.by)
 		if mine then
 			KeySoundPlayer.PlayWordAccepted(utf8.len(p.word) or 0)
 		end
@@ -442,37 +459,27 @@ tableState.OnClientEvent:Connect(function(p)
 		end
 		keyboard:resolve(false) -- слово остаётся в поле для правки
 		KeySoundPlayer.PlayWordRejected()
-		local message = REJECT_TEXT[p.reason] or "Қате"
-		if mode == "practice" then
-			duel:onReject(message)
-		else
-			hud:onReject(message)
-		end
+		duel:onReject(REJECT_TEXT[p.reason] or "Қате")
 	elseif p.type == "timeout" then
 		keyboard:setEnabled(false)
-		if mode == "practice" then
-			duel:onTimeout(p.whoIndex, p.lives)
-		else
-			hud:onTimeout(p.whoIndex, p.who, p.lives)
-		end
+		duel:onTimeout(p.whoIndex, p.lives)
 	elseif p.type == "eliminated" then
-		if mode ~= "practice" then
-			hud:onEliminated(p.whoIndex)
-		end
+		duel:onEliminated(p.whoIndex)
 	elseif p.type == "end" then
 		inGame = false
 		currentTurnId = nil
 		lastSeq = nil
-		keyboard:clear()
+		keyboard:setPrefix("")
 		keyboard:setEnabled(false)
-		keyboard:setShown(false, mode == "practice")
+		keyboard:setShown(false, true)
+		duel:hide()
+		duelShot("EndCam")
 		if mode == "practice" then
 			-- игрок ещё сидит за столом: прыжок и джойстик вернутся вместе с «Лобби»
 			practiceEnded = true
-			duel:hide()
-			duelShot("EndCam")
 		else
 			setMatchChrome(false)
+			restoreNames()
 		end
 		local info = {
 			won = p.winnerId ~= nil and p.winnerId == player.UserId,

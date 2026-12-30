@@ -33,6 +33,7 @@ local requestProfile = makeRemote("RequestProfile") -- клиент -> серв�
 local requestState = makeRemote("RequestState") -- клиент -> сервер: прислать полный снимок партии
 local buyPack = makeRemote("BuyPack") -- клиент -> сервер (packId, "coins"|"robux")
 local equipPack = makeRemote("EquipPack") -- клиент -> сервер (packId)
+local pickLetter = makeRemote("PickLetter") -- клиент -> сервер (turnId, letter): первая буква партии
 local useBoost = makeRemote("UseBoost") -- клиент -> сервер (turnId, "hint"|"time"): «Көмек» и «+15 сек»
 
 -- Словарь
@@ -83,6 +84,13 @@ requestState.OnServerEvent:Connect(function(player)
 	local g = gameOf[player]
 	if g and g.running and g:hasPlayer(player) then
 		tableState:FireClient(player, g:stateFor(player))
+	end
+end)
+
+pickLetter.OnServerEvent:Connect(function(player, turnId, letter)
+	local g = gameOf[player]
+	if g then
+		g:pickLetter(player, turnId, letter)
 	end
 end)
 

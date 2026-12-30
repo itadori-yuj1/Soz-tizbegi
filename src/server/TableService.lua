@@ -19,12 +19,15 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local Rules = require(ReplicatedStorage.Shared:WaitForChild("KazakhRules"))
 local TableGame = require(script.Parent.TableGame)
 local DataService = require(script.Parent.DataService)
 local BotCharacter = require(script.Parent.BotCharacter)
 
 local TAG_TABLE = "LobbyTable"
 local TAG_SEAT = "SeatSlot"
+local THINKING = { "•··", "·•·", "··•" } -- «думает» на табличке; кадры одной ширины, чтобы буква не прыгала
+local THINKING_STEP = 0.4
 
 -- Куда ставить игрока, который встал со стула (см. exitCFrame)
 local EXIT_DISTANCE = 3.5 -- от стула: дальше спинки и дальше касания Seat
@@ -686,10 +689,26 @@ function TableService:_startGame(tbl)
 		return { coins = coins }
 	end
 	game.nextIn = Config.POST_GAME_DELAY
+	-- табличка: в ход — буква и бегущие точки, после ответа — слово до следующего хода
+	local signToken = 0
+	game.onTurn = function(letter)
+		signToken += 1
+		local token = signToken
+		task.spawn(function()
+			local step = 0
+			while signToken == token do
+				self:_updateSign(tbl, nil, Rules.upper(letter) .. " " .. THINKING[step % #THINKING + 1])
+				step += 1
+				task.wait(THINKING_STEP)
+			end
+		end)
+	end
 	game.onWord = function(word)
+		signToken += 1
 		self:_updateSign(tbl, nil, word)
 	end
 	game.onEnd = function(g)
+		signToken += 1
 		for _, p in players do
 			if self.gameOf[p] == g then
 				self.gameOf[p] = nil

@@ -4,9 +4,9 @@
 -- Места (seats): { player = Player?, bot = "easy"|"medium"|"hard"?, name, lives, alive, index }
 -- Идентичность в событиях: номер места (whoIndex/byIndex/winnerIndex) и UserId (whoId/byId/winnerId).
 -- Имена (DisplayName) только для показа: они не уникальны.
--- События для клиентов (type): start, turn, word, reject (только отправителю), timeout, eliminated, end,
+-- События для клиентов (type): start, pick (ходящий первым выбирает первую букву), turn, word, reject (только отправителю), timeout, eliminated, end,
 -- state (полный снимок по запросу клиента).
--- В партии с ботом ещё time (сработало «+15 сек») и hint (буквы подсказки, только отправителю).
+-- Ещё time (сработало «+15 сек») и hint (буквы подсказки, только отправителю).
 -- Общие события несут seq (номер по порядку в партии): по пропуску клиент запрашивает снимок.
 -- Событие turn несёт turnId: клиент отправляет его вместе со словом, старые пакеты отбрасываются.
 
@@ -37,17 +37,19 @@ function TableGame.new(dict, seats, tableStateRemote, rules)
 		letter = nil,
 		current = nil,
 		deadline = 0,
-		turnResult = nil, -- nil (идёт приём) | "word" | "timeout" | "left"
+		turnResult = nil, -- nil (идёт приём) | "pick" (выбор первой буквы) | "word" | "timeout" | "left"
+		pick = nil, -- { options, time }: идёт выбор первой буквы
 		turnToken = 0, -- он же turnId для клиента (из общего turnCounter)
 		turnStart = 0,
 		turnLength = 0, -- длительность текущего хода вместе с добавленным временем
 		turnsPlayed = 0, -- ходов, закончившихся словом или тайм-аутом
-		acceptedWords = 0, -- принятых слов игроков и ботов (без стартового)
+		acceptedWords = 0, -- принятых слов игроков и ботов
 		seq = 0,
 		running = false,
 		exhausted = false,
 		onEnd = nil,
 		onWord = nil,
+		onTurn = nil, -- function(letter): начался ход на эту букву (табличка стола), задаёт TableService
 		rewardFn = nil, -- function(seat, isWinner) -> { coins = n }, задаёт TableService
 		center = nil, -- центр стола (для камеры клиента), задаёт TableService
 		bot = nil, -- { name, level, seat = Vector3? }: партия с ботом, задаёт Main
@@ -59,8 +61,8 @@ function TableGame.new(dict, seats, tableStateRemote, rules)
 	for i, seat in seats do
 		seat.index = i
 		seat.accepted = 0
-		if rules and seat.player then
-			seat.boosts = { hint = rules.HINTS, time = rules.EXTRA_TIMES }
+		if seat.player then
+			seat.boosts = { hint = self.rules.HINTS, time = self.rules.EXTRA_TIMES }
 		end
 	end
 
@@ -151,22 +153,21 @@ function TableGame:_turnTime()
 	return math.max(r.TURN_TIME_MIN, r.TURN_TIME_BASE - (self.round - 1) * r.TURN_TIME_STEP)
 end
 
-function TableGame:_randomPlayableLetter()
+-- До count разных случайных букв, на которые сейчас можно ходить
+function TableGame:_randomPlayableLetters(count)
 	local pool = {}
 	for letter in self.dict.byFirst do
 		if self._isPlayable(letter) then
 			pool[#pool + 1] = letter
 		end
 	end
-	if #pool == 0 then
-		return nil
-	end
-	return pool[self.rng:NextInteger(1, #pool)]
+	self.rng:Shuffle(pool)
+	return table.move(pool, 1, math.min(count, #pool), 1, {})
 end
 
 -- Выбор следующей буквы после слова (правило «предпоследней буквы» и его обобщение)
 function TableGame:_advanceLetter(word)
-	self.letter = Rules.nextLetter(word, self._isPlayable) or self:_randomPlayableLetter()
+	self.letter = Rules.nextLetter(word, self._isPlayable) or self:_randomPlayableLetters(1)[1]
 	local last = Rules.lastLetter(word)
 	self.letterFrom = (self.letter ~= last) and last or nil
 	if not self.letter then
@@ -174,19 +175,54 @@ function TableGame:_advanceLetter(word)
 	end
 end
 
-function TableGame:_pickStartWord()
-	local letters = {}
-	for letter in self.dict.byFirst do
-		letters[#letters + 1] = letter
+-- ===== первая буква =====
+
+-- Тот, кто ходит первым, выбирает букву из options. Не успел или вышел — выбирает сервер.
+function TableGame:_pickLetter()
+	local options = self:_randomPlayableLetters(Config.PICK_OPTIONS)
+	if #options == 0 then
+		self.exhausted = true
+		return
 	end
-	for _ = 1, 50 do
-		local l = letters[self.rng:NextInteger(1, #letters)]
-		local w = self.dict:pickRandom(l, self.used, self.rng)
-		if w and utf8.len(w) >= 3 and Rules.nextLetter(w, self._isPlayable) then
-			return w
-		end
+	local seat = self.seats[self:_nextAliveIndex(0)]
+	self.current = seat
+	turnCounter += 1
+	self.turnToken = turnCounter
+	self.pick = { options = options, time = Config.PICK_TIME }
+	self.deadline = workspace:GetServerTimeNow() + Config.PICK_TIME
+	self:_broadcast({
+		type = "pick",
+		turnId = self.turnToken,
+		who = seat.name,
+		whoIndex = seat.index,
+		whoId = seat.player and seat.player.UserId or nil,
+		options = options,
+		deadline = self.deadline,
+		pickTime = Config.PICK_TIME,
+		seats = self:_snapshot(),
+	})
+	while self.running and not self.letter and seat.player and self:_aliveCount() > 1 and workspace:GetServerTimeNow() < self.deadline + Config.GRACE do
+		task.wait(0.05)
 	end
-	return self.dict:pickRandom(letters[1], self.used, self.rng)
+	self.pick = nil
+	if not self.running then
+		return
+	end
+	self.letter = self.letter or options[self.rng:NextInteger(1, #options)]
+end
+
+-- Вызывается из RemoteEvent PickLetter. Принимается один раз, только от выбирающего и только буква из options
+function TableGame:pickLetter(player, turnId, letter)
+	local pick = self.pick
+	if not self.running or not pick or self.letter or self.current.player ~= player or turnId ~= self.turnToken then
+		return
+	end
+	if workspace:GetServerTimeNow() > self.deadline + Config.GRACE or type(letter) ~= "string" then
+		return
+	end
+	if table.find(pick.options, letter) then
+		self.letter = letter
+	end
 end
 
 -- ===== принятие слова =====
@@ -369,6 +405,8 @@ function TableGame:stateFor(player)
 		fromLetter = self.letterFrom,
 		deadline = self.deadline,
 		turnTime = self.turnLength,
+		options = self.pick and self.pick.options or nil, -- идёт выбор первой буквы
+		pickTime = self.pick and self.pick.time or nil,
 		round = self.round,
 		bot = self.bot,
 		boosts = boosts,
@@ -405,6 +443,9 @@ function TableGame:removePlayer(player)
 			end
 		end
 	end
+	if self.current and not self.turnResult and self:_aliveCount() <= 1 then
+		self.turnResult = "left" -- соперников не осталось: ход не доигрываем
+	end
 	if self:_humanCount() == 0 then
 		self.running = false
 	end
@@ -438,6 +479,8 @@ function TableGame:_playTurn(seat)
 		round = self.round,
 		seats = self:_snapshot(),
 	})
+
+	safeCall("onTurn", self.onTurn, self.letter)
 
 	if seat.bot then
 		self:_scheduleBot(seat, token, turnTime)
@@ -474,23 +517,19 @@ end
 
 function TableGame:run()
 	self.running = true
+	self.turnResult = "pick" -- до первого хода слова и усиления не принимаются
 
-	local startWord = self:_pickStartWord()
-	self.used[startWord] = true
-	self.chain[1] = startWord
-	self:_advanceLetter(startWord)
-	local startDelay = self.rules.START_DELAY
 	self:_broadcast({
 		type = "start",
-		startWord = startWord,
 		seats = self:_snapshot(),
 		center = self.center,
 		bot = self.bot,
-		startsIn = startDelay,
-		boosts = self.bot and { hint = self.rules.HINTS, time = self.rules.EXTRA_TIMES } or nil,
+		boosts = { hint = self.rules.HINTS, time = self.rules.EXTRA_TIMES },
 	})
-	safeCall("onWord", self.onWord, startWord)
-	task.wait(startDelay or 1)
+	task.wait(self.rules.START_DELAY)
+	if self.running and self:_aliveCount() > 1 then
+		self:_pickLetter()
+	end
 
 	local idx = 0
 	while self.running and not self.exhausted and self:_aliveCount() > 1 do

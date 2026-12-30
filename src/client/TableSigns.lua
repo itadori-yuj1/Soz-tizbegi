@@ -45,7 +45,7 @@ function TableSigns.fit(x, y, w, h, viewport, top, left)
 	local dx, dy = 0, 0
 	-- двигаем, только пока табличка хотя бы частью на экране: чужие столы к краю не липнут
 	if x + w / 2 > 0 and x - w / 2 < viewport.X and y + h / 2 > 0 and y - h / 2 < viewport.Y then
-		dx = math.clamp(x, left + MARGIN + w / 2, viewport.X - MARGIN - w / 2) - x
+		dx = math.clamp(x, left + MARGIN + w / 2, math.max(left + MARGIN + w / 2, viewport.X - MARGIN - w / 2)) - x
 		dy = math.clamp(y, top + MARGIN + h / 2, math.max(top + MARGIN + h / 2, viewport.Y - MARGIN - h / 2)) - y
 	end
 	return k, dx, dy
