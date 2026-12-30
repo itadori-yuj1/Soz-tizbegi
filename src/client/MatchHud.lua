@@ -1,45 +1,46 @@
--- HUD партии. Раскладка (доли высоты экрана под топбаром Roblox; клавиатура занимает низ, от ~0.595):
---   0.02-0.13  карточки игроков (ник, жизни, чей ход)
---   0.14-0.34  бейдж целевой буквы        0.345-0.395 пояснение правила (ң -> а)
---   0.40-0.44  полоса таймера             0.45-0.50   подсказка / последние слова
---   0.51-0.585 поле ввода (над клавиатурой)
--- Все размеры в Scale, поэтому на телефоне и на мониторе выглядит одинаково.
+-- HUD партии. Размеры в px холста (StudKit.screen), сверху вниз:
+--   полоса таймера + «Шығу»
+--   карточки игроков (ник, жизни, чей ход)
+--   бейдж целевой буквы, под ним пояснение правила (ң -> а)
+--   ... свободное место: видна сцена стола ...
+--   подсказка / последние слова
+--   поле ввода (привязано к верху клавиатуры, поэтому не может оказаться под ней)
+-- Верх отсчитывается от верха холста, низ — от клавиатуры: layout(metrics, keyboardTop).
+-- Телефон горизонтально (m.compact): таймер и «Шығу» в топбаре, карточки игроков по бокам от буквы.
 
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
+local StudKit = require(script.Parent.StudKit)
 
 local MatchHud = {}
 MatchHud.__index = MatchHud
 
-local FONT = Enum.Font.Arimo
+local make = StudKit.make
+
 local WHITE = Color3.new(1, 1, 1)
-local GOLD = Color3.fromRGB(255, 200, 60)
+local GOLD = StudKit.COLORS.gold
 local RED = Color3.fromRGB(230, 70, 80)
 local GREEN = Color3.fromRGB(70, 200, 110)
-local PANEL = Color3.fromRGB(28, 28, 36)
-local FIELD = Color3.fromRGB(240, 240, 245)
+local FIELD = StudKit.COLORS.inset
 local DOT_OFF = Color3.fromRGB(95, 95, 105)
 
-local function make(class, props, parent)
-	local inst = Instance.new(class)
-	for k, v in props do
-		inst[k] = v
-	end
-	inst.Parent = parent
-	return inst
-end
+-- Раскладка, px холста
+local TOP, MARGIN = 8, 12
+local MAX_COLUMN = 640 -- на мониторе HUD остаётся колонкой по центру
+local LEAVE_W, LEAVE_H = 104, 44
+local SEATS_Y, SEATS_H, SEAT_GAP, SEAT_MAX_W = 60, 54, 8, 150
+local BADGE_Y, BADGE = 124, 84
+local NOTE_H, INFO_H, INPUT_H = 24, 28, 50
+-- Телефон горизонтально: 3 + 54 + 4 + 20 + 3 + 38 + 4 = 126 px (Keyboard.COMPACT_TOP)
+local C_TOP, C_ROW, C_INFO_H, C_INPUT_H, C_LEAVE_W = 3, 54, 20, 38, 96
 
-local function corner(parent, radius)
-	return make("UICorner", { CornerRadius = UDim.new(radius or 0.2, 0) }, parent)
-end
-
-function MatchHud.new(gui)
+function MatchHud.new(canvas)
 	local self = setmetatable({
-		_gui = gui,
+		_gui = canvas,
 		_seats = {},
-		_dots = {}, -- [имя] = { Frame жизни }
+		_dots = {}, -- [номер места] = { Frame жизни }
 		_active = nil,
 		_maxLives = 3,
 		_chain = {},
@@ -52,136 +53,108 @@ function MatchHud.new(gui)
 		_infoDefault = "",
 		_overlayToken = 0,
 		_onLeave = nil,
+		_compact = false,
+		_infoRect = { 0, 0, 366, INFO_H },
+		_columnW = 366,
+		_canvasW = 390,
+		_bannerTop = nil,
+		_strip = nil,
 	}, MatchHud)
 
-	local root = make("Frame", { Name = "MatchHud", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, gui)
+	local root = make("Frame", { Name = "MatchHud", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, canvas)
 	self.root = root
 
+	-- Таймер. Цвет задаёт _tick, градиент только затемняет низ полосы.
+	self._barBack = StudKit.inset(root, { Name = "Timer", Transparency = 0 })
+	self._barFill = make("Frame", {
+		Name = "Fill",
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = GREEN,
+	}, self._barBack)
+	StudKit.corner(self._barFill, 6)
+	StudKit.gradient(self._barFill, ColorSequence.new(WHITE, Color3.fromRGB(190, 190, 190)))
+	self._barText = StudKit.text(self._barBack, {
+		Name = "Seconds",
+		Max = 24,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.new(1, 0, 0, 28),
+		ZIndex = 3,
+	})
+
+	-- «Шығу»
+	self._leave = StudKit.button(root, {
+		Name = "Leave",
+		Text = "Шығу",
+		Theme = "red",
+		OnActivated = function()
+			self:_leavePressed()
+		end,
+	})
+
 	-- Игроки
-	self._players = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.02),
-		Size = UDim2.fromScale(0.84, 0.11), -- справа остаётся место под «Шығу»
-		BackgroundTransparency = 1,
-	}, root)
+	self._players = make("Frame", { Name = "Players", BackgroundTransparency = 1 }, root)
 	make("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
 		HorizontalAlignment = Enum.HorizontalAlignment.Center,
-		Padding = UDim.new(0.01, 0),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, SEAT_GAP),
 	}, self._players)
 
-	-- «Шығу»
-	local leave = make("TextButton", {
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.fromScale(0.995, 0.02),
-		Size = UDim2.fromScale(0.12, 0.07),
-		BackgroundColor3 = Color3.fromRGB(150, 60, 60),
-		TextColor3 = WHITE,
-		Font = FONT,
-		TextScaled = true,
-		Text = "Шығу",
-	}, root)
-	corner(leave, 0.2)
-	leave.Activated:Connect(function()
-		if self._onLeave then
-			self._onLeave()
-		end
-	end)
-
 	-- Бейдж буквы
-	self._badge = make("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.14),
-		Size = UDim2.fromScale(0.14, 0.2),
-		BackgroundColor3 = GOLD,
-		TextColor3 = Color3.fromRGB(40, 30, 10),
-		Font = FONT,
-		TextScaled = true,
-		Text = "",
-	}, root)
-	make("UIAspectRatioConstraint", { AspectRatio = 1 }, self._badge)
-	corner(self._badge, 0.15)
-	make("UIStroke", { Color = Color3.fromRGB(120, 80, 10), Thickness = 3 }, self._badge)
+	local badge = make("Frame", { Name = "Badge", BackgroundColor3 = WHITE, BorderSizePixel = 0 }, root)
+	self._badgeFrame = badge
+	StudKit.corner(badge, 8)
+	StudKit.gradient(badge, StudKit.THEMES.yellow.face)
+	StudKit.stroke(badge, StudKit.THEMES.yellow.edge, 3)
+	local badgeLine = make("Frame", {
+		Name = "InnerLine",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(4, 4),
+		Size = UDim2.new(1, -8, 1, -8),
+	}, badge)
+	StudKit.corner(badgeLine, 5)
+	StudKit.stroke(badgeLine, WHITE, 1.4, 0.35)
+	self._badge = StudKit.text(badge, {
+		Name = "Letter",
+		Max = 60,
+		Thickness = 3,
+		Stroke = StudKit.THEMES.yellow.text,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, -2),
+		Size = UDim2.new(1, -8, 0.82, 0),
+		ZIndex = 2,
+	})
 
 	-- Пояснение правила предпоследней буквы
-	self._note = make("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.345),
-		Size = UDim2.fromScale(0.7, 0.05),
-		BackgroundTransparency = 1,
-		TextColor3 = GOLD,
-		TextStrokeTransparency = 0.5,
-		Font = FONT,
-		TextScaled = true,
-		Text = "",
-	}, root)
-
-	-- Таймер
-	self._barBack = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.40),
-		Size = UDim2.fromScale(0.5, 0.04),
-		BackgroundColor3 = Color3.fromRGB(50, 50, 60),
-	}, root)
-	corner(self._barBack, 0.5)
-	self._barFill = make("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = GREEN }, self._barBack)
-	corner(self._barFill, 0.5)
-	self._barText = make("TextLabel", {
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 1,
-		TextColor3 = WHITE,
-		Font = FONT,
-		TextScaled = true,
-		Text = "",
-		ZIndex = 2,
-	}, self._barBack)
+	self._note = StudKit.text(root, { Name = "Note", Color = GOLD, Max = 18 })
 
 	-- Подсказка / последние слова
-	self._info = make("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.45),
-		Size = UDim2.fromScale(0.9, 0.05),
-		BackgroundTransparency = 1,
-		TextColor3 = WHITE,
-		TextStrokeTransparency = 0.5,
-		Font = FONT,
-		TextScaled = true,
-		Text = "",
-	}, root)
+	self._info = StudKit.text(root, { Name = "Info", Max = 20 })
 
 	-- Поле ввода (прямо над клавиатурой)
-	self._inputFrame = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.51),
-		Size = UDim2.fromScale(0.9, 0.075),
-		BackgroundColor3 = FIELD,
-	}, root)
-	corner(self._inputFrame, 0.2)
-	self._inputPos = self._inputFrame.Position
-	self._input = make("TextLabel", {
-		Position = UDim2.fromScale(0.02, 0.07),
-		Size = UDim2.fromScale(0.96, 0.86),
-		BackgroundTransparency = 1,
-		TextColor3 = Color3.fromRGB(20, 20, 28),
-		Font = FONT,
-		TextScaled = true,
-		Text = "",
-	}, self._inputFrame)
+	self._inputFrame = StudKit.inset(root, { Name = "WordField", Color = FIELD, Transparency = 0 })
+	self._input = StudKit.text(self._inputFrame, {
+		Name = "Word",
+		Max = 30,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.new(1, -20, 0, 34),
+		ZIndex = 2,
+	})
 
-	-- Баннер ожидания (виден и вне партии)
-	self._banner = make("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.02),
-		Size = UDim2.fromScale(0.7, 0.09),
-		BackgroundColor3 = PANEL,
-		BackgroundTransparency = 0.2,
-		TextColor3 = GOLD,
-		Font = FONT,
-		TextScaled = true,
-		Text = "",
-		Visible = false,
-	}, gui)
-	corner(self._banner, 0.25)
+	-- Баннер ожидания (виден и вне партии, поверх окна результата)
+	self._bannerFrame = StudKit.inset(canvas, { Name = "Banner", ZIndex = 15 })
+	self._bannerFrame.Visible = false
+	self._banner = StudKit.text(self._bannerFrame, {
+		Color = GOLD,
+		Max = 18,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.new(1, -20, 1, -8),
+		ZIndex = 2,
+	})
 
 	self._conn = RunService.RenderStepped:Connect(function()
 		self:_tick()
@@ -190,8 +163,99 @@ function MatchHud.new(gui)
 	return self
 end
 
+-- keyboardTop: верхний край клавиатуры в px холста
+function MatchHud:layout(m, keyboardTop)
+	self._compact, self._canvasW, self._strip = m.compact, m.W, m.strip
+	if m.compact then
+		self:_layoutCompact(m, keyboardTop)
+	else
+		self:_layoutColumn(m, keyboardTop)
+	end
+	self._inputPos = self._inputFrame.Position
+	self:_placeInfo()
+	self:_placeBanner()
+	self:setSeats(self._seats)
+end
+
+function MatchHud:_layoutCompact(m, keyboardTop)
+	local w = math.min(m.W - MARGIN * 2, 736)
+	local x = (m.W - w) / 2
+	self._columnW = w
+
+	local strip = m.strip
+	local h = math.min(strip.h - 4, 40)
+	local y = strip.y + (strip.h - h) / 2
+	local right = strip.x + strip.w - MARGIN
+	StudKit.place(self._leave, right - C_LEAVE_W, y, C_LEAVE_W, h)
+	local barX = strip.x + 8
+	StudKit.place(self._barBack, barX, y + 4, right - C_LEAVE_W - 10 - barX, h - 8)
+
+	StudKit.place(self._players, x, C_TOP, w, C_ROW)
+	StudKit.place(self._badgeFrame, (m.W - C_ROW) / 2, C_TOP, C_ROW, C_ROW)
+	local inputY = keyboardTop - 4 - C_INPUT_H
+	StudKit.place(self._inputFrame, x, inputY, w, C_INPUT_H)
+	self._infoRect = { x, inputY - 3 - C_INFO_H, w, C_INFO_H }
+end
+
+function MatchHud:_layoutColumn(m, keyboardTop)
+	local w = math.min(m.W - MARGIN * 2, MAX_COLUMN)
+	local x = (m.W - w) / 2
+	self._columnW = w
+
+	StudKit.place(self._barBack, x, TOP + 5, w - LEAVE_W - 10, 34)
+	StudKit.place(self._leave, x + w - LEAVE_W, TOP, LEAVE_W, LEAVE_H)
+	StudKit.place(self._players, x, SEATS_Y, w, SEATS_H)
+	StudKit.place(self._badgeFrame, (m.W - BADGE) / 2, BADGE_Y, BADGE, BADGE)
+	StudKit.place(self._note, x, BADGE_Y + BADGE + 5, w, NOTE_H)
+
+	local inputY = keyboardTop - 8 - INPUT_H
+	StudKit.place(self._inputFrame, x, inputY, w, INPUT_H)
+	self._infoRect = { x, inputY - 6 - INFO_H, w, INFO_H }
+end
+
+-- На горизонтальном телефоне пояснение правила делит строку с последними словами
+function MatchHud:_placeInfo()
+	local x, y, w, h = table.unpack(self._infoRect)
+	if self._compact and self._note.Text ~= "" then
+		local half = (w - 12) / 2
+		StudKit.place(self._info, x, y, half, h)
+		StudKit.place(self._note, x + half + 12, y, half, h)
+	else
+		StudKit.place(self._info, x, y, w, h)
+	end
+end
+
+function MatchHud:_setNote(text)
+	self._note.Text = text
+	self:_placeInfo()
+end
+
+function MatchHud:_placeBanner()
+	local strip = self._strip
+	if self._compact and not self._bannerTop then
+		-- в топбаре: на низком экране под ним баннер лёг бы на окно результата
+		local w = math.min(strip.w - 8 - MARGIN, 420)
+		StudKit.place(self._bannerFrame, strip.x + strip.w - MARGIN - w, strip.y + (strip.h - 40) / 2, w, 40)
+		return
+	end
+	local w = math.min(self._canvasW - MARGIN * 2, 420)
+	StudKit.place(self._bannerFrame, (self._canvasW - w) / 2, self._bannerTop or TOP, w, 48)
+end
+
+-- В лобби баннер опускается под полосу кнопок Roblox
+function MatchHud:setBannerTop(y)
+	self._bannerTop = y and math.max(y, 4) -- не выше холста: там кнопки Roblox
+	self:_placeBanner()
+end
+
 function MatchHud:setLeaveHandler(fn)
 	self._onLeave = fn
+end
+
+function MatchHud:_leavePressed()
+	if self._onLeave then
+		self._onLeave()
+	end
 end
 
 -- ===== таймер =====
@@ -234,45 +298,75 @@ function MatchHud:setSeats(seats)
 		end
 	end
 	local count = math.max(#seats, 1)
+	local width = math.min(SEAT_MAX_W, math.floor((self._columnW - (count - 1) * SEAT_GAP) / count))
+	local side = math.ceil(count / 2)
+	if self._compact then
+		-- поровну слева и справа от буквы; при нечётном числе справа пустое место, чтобы буква осталась по центру
+		width = math.min(SEAT_MAX_W, math.floor((self._columnW - C_ROW - side * 2 * SEAT_GAP) / (side * 2)))
+		local function spacer(order, w)
+			make("Frame", {
+				Name = "Spacer",
+				BackgroundTransparency = 1,
+				LayoutOrder = order,
+				Size = UDim2.fromOffset(w, SEATS_H),
+			}, self._players)
+		end
+		spacer(side * 10 + 5, C_ROW)
+		if count % 2 == 1 then
+			spacer((count + 1) * 10, width)
+		end
+	end
 	for i, s in seats do
 		self._maxLives = math.max(self._maxLives, s.lives)
 		local active = (i == self._active) and s.alive
-		local card = make("Frame", {
-			Size = UDim2.fromScale(math.min(0.23, 0.97 / count - 0.01), 1),
-			LayoutOrder = i,
-			BackgroundColor3 = active and GOLD or Color3.fromRGB(60, 64, 84),
-			BackgroundTransparency = s.alive and 0 or 0.65,
-		}, self._players)
-		corner(card, 0.15)
+		local card = StudKit.inset(self._players, {
+			Name = "Seat" .. i,
+			LayoutOrder = i * 10,
+			Color = active and WHITE or Color3.fromRGB(52, 62, 78),
+			Transparency = s.alive and 0 or 0.65,
+		})
+		card.Size = UDim2.fromOffset(width, SEATS_H)
+		if active then
+			StudKit.gradient(card, StudKit.THEMES.yellow.face)
+		end
+		-- Имя не ужимается, а обрезается многоточием: у всех карточек один размер букв
 		make("TextLabel", {
-			Position = UDim2.fromScale(0.03, 0.04),
-			Size = UDim2.fromScale(0.94, 0.5),
+			Name = "PlayerName",
+			Position = UDim2.fromOffset(6, 5),
+			Size = UDim2.new(1, -12, 0, 22),
 			BackgroundTransparency = 1,
-			TextColor3 = active and Color3.fromRGB(40, 30, 10) or WHITE,
-			Font = FONT,
-			TextScaled = true,
+			TextColor3 = active and StudKit.THEMES.yellow.text or WHITE,
+			TextTransparency = s.alive and 0 or 0.4,
+			FontFace = StudKit.FONT,
+			TextSize = 16,
+			TextTruncate = Enum.TextTruncate.AtEnd,
 			Text = s.name,
+			ZIndex = 2,
 		}, card)
 		local lives = make("Frame", {
-			Position = UDim2.fromScale(0, 0.58),
-			Size = UDim2.fromScale(1, 0.36),
+			Name = "Lives",
+			Position = UDim2.fromOffset(0, 29),
+			Size = UDim2.new(1, 0, 0, 18),
 			BackgroundTransparency = 1,
+			ZIndex = 2,
 		}, card)
 		make("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
 			HorizontalAlignment = Enum.HorizontalAlignment.Center,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
-			Padding = UDim.new(0.06, 0),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0, 7),
 		}, lives)
 		local dots = {}
 		for k = 1, self._maxLives do
 			local dot = make("Frame", {
-				Size = UDim2.fromScale(0.2, 0.8),
+				Size = UDim2.fromOffset(13, 13),
 				LayoutOrder = k,
+				BorderSizePixel = 0,
 				BackgroundColor3 = (k <= s.lives) and RED or DOT_OFF,
 			}, lives)
-			make("UIAspectRatioConstraint", { AspectRatio = 1, DominantAxis = Enum.DominantAxis.Height }, dot)
-			corner(dot, 0.5)
+			make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, dot)
+			StudKit.stroke(dot, StudKit.COLORS.insetStroke, 1.5)
 			dots[k] = dot
 		end
 		self._dots[i] = dots
@@ -329,20 +423,20 @@ function MatchHud:_flashInput(color)
 end
 
 function MatchHud:_shake()
-	local base = self._inputPos
 	task.spawn(function()
-		for i = 1, 8 do
-			local amp = 10 * (1 - i / 9)
-			local dir = (i % 2 == 0) and 1 or -1
-			self._inputFrame.Position = base + UDim2.fromOffset(dir * amp, 0)
-			task.wait(0.035)
+		for _, dx in { -5, 5, -3, 3, 0 } do
+			-- _inputPos читаем каждый раз: экран мог повернуться во время тряски
+			self._inputFrame.Position = self._inputPos + UDim2.fromOffset(dx, 0)
+			task.wait(0.04)
 		end
-		self._inputFrame.Position = base
 	end)
 end
 
 -- Текст из клавиатуры (Keyboard.Changed)
 function MatchHud:setInput(text)
+	if text == self._typed then
+		return -- поле и так пустое: очистка клавиатуры не должна стирать показ принятого слова
+	end
 	self._typed = text
 	self._inputToken += 1 -- набор отменяет показ чужого слова
 	self._input.Text = text
@@ -356,7 +450,7 @@ function MatchHud:onStart(startWord, seats)
 	self._maxLives = 3
 	self.root.Visible = true
 	self._badge.Text = ""
-	self._note.Text = ""
+	self:_setNote("")
 	self._typed = ""
 	self._input.Text = ""
 	self._infoDefault = startWord
@@ -373,9 +467,9 @@ function MatchHud:onTurn(p)
 	self._badge.Text = p.letter
 	if p.fromLetter then
 		-- сработало правило: слово заканчивалось на букву, с которой слова не начинаются
-		self._note.Text = ("%s әрпінен сөз басталмайды → %s"):format(p.fromLetter, p.letter)
+		self:_setNote(("%s әрпінен сөз басталмайды → %s"):format(p.fromLetter, p.letter))
 	else
-		self._note.Text = ""
+		self:_setNote("")
 	end
 	self:setSeats(p.seats)
 end
@@ -413,6 +507,7 @@ function MatchHud:onWord(by, word, mine)
 	self._infoDefault = table.concat(recent, "  >  ")
 	self:_setInfo(self._infoDefault)
 	if mine then
+		self._typed = "" -- клавиатура уже очищена, но её событие может прийти позже (Deferred-сигналы)
 		self:_flashInput(GREEN)
 		self:_showInput(word, 0.9)
 	else
@@ -448,107 +543,111 @@ function MatchHud:onEliminated(seatIndex)
 end
 
 function MatchHud:setBanner(text)
-	self._banner.Visible = text ~= nil
+	self._bannerFrame.Visible = text ~= nil
 	self._banner.Text = text or ""
 end
 
 -- ===== меню и результат =====
 
-function MatchHud:showMenu(onPick, onBack)
-	self:hideOverlay()
-	self.root.Visible = false
-	local menu = make("Frame", {
-		Name = "Menu",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.fromRGB(24, 26, 38),
-	}, self._gui)
-	self._overlay = menu
-	make("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.1),
-		Size = UDim2.fromScale(0.8, 0.18),
-		BackgroundTransparency = 1,
-		TextColor3 = GOLD,
-		Font = FONT,
-		TextScaled = true,
-		Text = "Сөз Тізбегі",
-	}, menu)
-	make("TextLabel", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 0.3),
-		Size = UDim2.fromScale(0.6, 0.07),
-		BackgroundTransparency = 1,
-		TextColor3 = WHITE,
-		Font = FONT,
-		TextScaled = true,
-		Text = "Жаттығу (бот)",
-	}, menu)
-	local levels = { { "easy", "Оңай" }, { "medium", "Орташа" }, { "hard", "Қиын" } }
-	for i, lv in levels do
-		local b = make("TextButton", {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromScale(0.5, 0.4 + (i - 1) * 0.17),
-			Size = UDim2.fromScale(0.4, 0.14),
-			BackgroundColor3 = Color3.fromRGB(50, 110, 200),
-			TextColor3 = WHITE,
-			Font = FONT,
-			TextScaled = true,
-			Text = lv[2],
-		}, menu)
-		corner(b, 0.2)
-		b.Activated:Connect(function()
-			onPick(lv[1])
-		end)
+local WINDOW_PAD = 20
+
+-- Размеры окна: на горизонтальном телефоне оно широкое и низкое, кнопки в два столбца
+function MatchHud:_windowSize()
+	if self._compact then
+		return { w = 480, columns = 2, buttonH = 54, gap = 10, line = 30 }
 	end
-	if onBack then
-		local back = make("TextButton", {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromScale(0.5, 0.91),
-			Size = UDim2.fromScale(0.3, 0.08),
-			BackgroundColor3 = Color3.fromRGB(70, 74, 92),
-			TextColor3 = WHITE,
-			Font = FONT,
-			TextScaled = true,
-			Text = "Артқа",
-		}, menu)
-		corner(back, 0.2)
-		back.Activated:Connect(onBack)
+	return { w = 340, columns = 1, buttonH = 58, gap = 12, line = 36 }
+end
+
+local function buttonsHeight(s, count)
+	return math.ceil(count / s.columns) * (s.buttonH + s.gap)
+end
+
+-- Кнопки сеткой; одинокая кнопка в последнем ряду занимает всю ширину
+local function buttonGrid(win, s, y, buttons)
+	for i, b in buttons do
+		local col = (i - 1) % s.columns
+		local row = (i - 1) // s.columns
+		local inRow = math.min(s.columns, #buttons - row * s.columns)
+		local w = (win.W - WINDOW_PAD * 2 - (inRow - 1) * s.gap) / inRow
+		local btn = StudKit.button(win.body, { Name = "Choice" .. i, Text = b.text, Theme = b.theme, Max = 26, OnActivated = b.cb })
+		StudKit.place(btn, WINDOW_PAD + col * (w + s.gap), y + row * (s.buttonH + s.gap), w, s.buttonH)
 	end
 end
 
--- info: { won, winner, reward = { coins }, nextIn, buttons = { {text, color, cb} } }
+function MatchHud:showMenu(onPick, onBack)
+	self:hideOverlay()
+	self.root.Visible = false
+	local s = self:_windowSize()
+	local win = StudKit.window(self._gui, {
+		Name = "Menu",
+		W = s.w,
+		H = 58 + 52 + buttonsHeight(s, onBack and 4 or 3) + 8,
+		Title = "Сөз Тізбегі",
+		Theme = "blue",
+		OnClose = onBack,
+	})
+	self._overlay = win.root
+	StudKit.text(win.body, {
+		Name = "Subtitle",
+		Text = "Жаттығу (бот)",
+		Color = StudKit.COLORS.muted,
+		Max = 20,
+		Position = UDim2.fromOffset(WINDOW_PAD, 14),
+		Size = UDim2.fromOffset(win.W - WINDOW_PAD * 2, 26),
+	})
+	local buttons = {}
+	for i, lv in { { "easy", "Оңай", "green" }, { "medium", "Орташа", "yellow" }, { "hard", "Қиын", "red" } } do
+		buttons[i] = { text = lv[2], theme = lv[3], cb = function()
+			onPick(lv[1])
+		end }
+	end
+	if onBack then
+		table.insert(buttons, { text = "Артқа", theme = "gray", cb = onBack })
+	end
+	buttonGrid(win, s, 52, buttons)
+end
+
+-- info: { won, winner, reward = { coins }, note, nextIn, buttons = { {text, theme, cb} } }
 function MatchHud:showEnd(info)
 	self:hideOverlay()
 	self:_stopTimer()
+	self.root.Visible = false -- результат в своём окне, HUD под ним не просвечивает
 	self._overlayToken += 1
 	local token = self._overlayToken
 
-	local o = make("Frame", {
-		Name = "EndScreen",
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = Color3.new(0, 0, 0),
-		BackgroundTransparency = 0.35,
-		ZIndex = 10,
-	}, self._gui)
-	self._overlay = o
+	local buttons = info.buttons
+		-- за столом следующая партия начнётся сама, но выйти можно и с экрана результата
+		or { { text = "Шығу", theme = "red", cb = function()
+			self:_leavePressed()
+		end } }
 
-	local function label(y, h, text, color)
-		return make("TextLabel", {
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.fromScale(0.5, y),
-			Size = UDim2.fromScale(0.8, h),
-			BackgroundTransparency = 1,
-			TextColor3 = color,
-			Font = FONT,
-			TextScaled = true,
+	local lines = (info.winner and 1 or 0) + 1 + (info.nextIn and 1 or 0)
+	local s = self:_windowSize()
+	local win = StudKit.window(self._gui, {
+		Name = "EndScreen",
+		W = s.w,
+		H = 58 + 16 + lines * s.line + 10 + buttonsHeight(s, #buttons) + 8,
+		Title = info.won and "Жеңіс!" or "Ойын бітті",
+		Theme = info.won and "yellow" or "blue",
+	})
+	self._overlay = win.root
+
+	local y = 16
+	local function line(text, color)
+		local label = StudKit.text(win.body, {
 			Text = text,
-			ZIndex = 11,
-		}, o)
+			Color = color,
+			Max = 22,
+			Position = UDim2.fromOffset(WINDOW_PAD, y),
+			Size = UDim2.fromOffset(win.W - WINDOW_PAD * 2, 28),
+		})
+		y += s.line
+		return label
 	end
 
-	label(0.12, 0.16, info.won and "Жеңіс!" or "Ойын бітті", info.won and GOLD or WHITE)
 	if info.winner then
-		label(0.30, 0.09, "Жеңімпаз: " .. info.winner, WHITE)
+		line("Жеңімпаз: " .. info.winner, WHITE)
 	end
 	-- Заглушка наград: потом сюда придут реальные монеты/очки
 	local coins = info.reward and info.reward.coins or 0
@@ -556,10 +655,10 @@ function MatchHud:showEnd(info)
 	if info.note then
 		rewardText ..= " · " .. info.note
 	end
-	label(0.41, 0.07, rewardText, GOLD)
+	line(rewardText, GOLD)
 
 	if info.nextIn then
-		local countdown = label(0.50, 0.08, "", WHITE)
+		local countdown = line("", WHITE)
 		task.spawn(function()
 			for t = info.nextIn, 1, -1 do
 				if self._overlayToken ~= token or not countdown.Parent then
@@ -571,23 +670,7 @@ function MatchHud:showEnd(info)
 		end)
 	end
 
-	if info.buttons then
-		for i, b in info.buttons do
-			local btn = make("TextButton", {
-				AnchorPoint = Vector2.new(0.5, 0),
-				Position = UDim2.fromScale(0.5, 0.52 + (i - 1) * 0.19),
-				Size = UDim2.fromScale(0.4, 0.14),
-				BackgroundColor3 = b.color,
-				TextColor3 = WHITE,
-				Font = FONT,
-				TextScaled = true,
-				Text = b.text,
-				ZIndex = 11,
-			}, o)
-			corner(btn, 0.2)
-			btn.Activated:Connect(b.cb)
-		end
-	end
+	buttonGrid(win, s, y + 10, buttons)
 end
 
 function MatchHud:hideOverlay()
