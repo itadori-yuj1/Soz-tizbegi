@@ -4,6 +4,8 @@
 -- Использование:
 --   local kb = Keyboard.new(canvas)
 --   kb.Submitted:Connect(function(text) ... end)
+--   kb.Cleared:Connect(function() ... end) -- нажали «Тазарту»: поле пустое, пора убрать ошибку
+--   kb:setText("қал") -- «Көмек»: заменить набранное буквами подсказки
 --   kb:setEnabled(false) -- когда не твой ход
 --   local top = kb:layout(metrics) -- верхний край клавиатуры, от него считается поле ввода
 
@@ -27,7 +29,7 @@ local KAZAKH_ROW = 1
 local MAX_LEN = 24
 
 -- Сетка (docs/MATCH_SCREEN_UI.md, раздел 4): 12 колонок, клавиши одной ширины во всех рядах, размеры в px холста
--- На горизонтальном телефоне рядов 4, а не 5: «Өшіру» и «Жіберу» стоят справа в первом и последнем ряду.
+-- На горизонтальном телефоне рядов 4, а не 5: «Өшіру» с «Тазарту» стоят справа в первом ряду, «Жіберу» в последнем.
 local COLUMNS = 12
 local MAX_WIDTH = 760 -- на мониторе клавиатура не растягивается на весь экран
 local PAD, GAP = 5, 4
@@ -63,7 +65,7 @@ local function makeKey(parent, text, theme, big)
 		Thickness = 1.5,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.new(1, big and -12 or 0, 0, 30),
+		Size = UDim2.new(1, big and -16 or 0, 0, 30),
 	})
 	-- Нажатие двигает только видимую часть: зона касания остаётся на месте
 	StudKit.onPress(hit, function(down)
@@ -78,9 +80,11 @@ function Keyboard.new(parent)
 
 	local changed = Instance.new("BindableEvent")
 	local submitted = Instance.new("BindableEvent")
-	self._changedEvent, self._submittedEvent = changed, submitted
+	local cleared = Instance.new("BindableEvent")
+	self._changedEvent, self._submittedEvent, self._clearedEvent = changed, submitted, cleared
 	self.Changed = changed.Event
 	self.Submitted = submitted.Event
+	self.Cleared = cleared.Event
 
 	local frame = make("Frame", { Name = "KazakhKeyboard", BackgroundTransparency = 1, Active = true, ZIndex = 2 }, parent)
 	self.frame = frame
@@ -96,7 +100,7 @@ function Keyboard.new(parent)
 
 	local function addKey(row, text, theme, columns, onClick)
 		local key = makeKey(frame, text, theme, columns > 1)
-		key.wide = columns > 1 and columns or nil -- «Өшіру» / «Жіберу»: сколько колонок занимает в своём ряду
+		key.wide = columns > 1 and columns or nil -- кнопки действий: сколько колонок занимают в нижнем ряду
 		key.hit.Activated:Connect(function()
 			if self._enabled then
 				onClick()
@@ -117,9 +121,14 @@ function Keyboard.new(parent)
 		table.insert(self._rows, row)
 	end
 
-	-- Нижний ряд: стереть / отправить
+	-- Нижний ряд: очистить всё / стереть букву / отправить. «Өшіру» между ними: промах мимо неё не отправит слово
 	local actions = {}
-	addKey(actions, "Өшіру", StudKit.THEMES.red, 4, function()
+	addKey(actions, "Тазарту", StudKit.THEMES.gray, 2, function()
+		KeySoundPlayer.PlayBackspace()
+		self:clear() -- и пока ждём ответа сервера: поле нужно пустым сразу
+		self._clearedEvent:Fire()
+	end)
+	addKey(actions, "Өшіру", StudKit.THEMES.red, 2, function()
 		KeySoundPlayer.PlayBackspace()
 		self:_backspace()
 	end)
@@ -160,14 +169,23 @@ function Keyboard:layout(m)
 		local actions = rows[#rows]
 		rows = table.clone(rows)
 		rows[#rows] = nil
-		for i, action in { [1] = actions[1], [#rows] = actions[2] } do
+		-- «Тазарту» с краю: рядом с ней только «Өшіру», буквой её не задеть
+		for i, extra in { [1] = { actions[2], actions[1] }, [#rows] = { actions[3] } } do
+			local free = (COLUMNS - #rows[i]) / #extra
 			rows[i] = table.clone(rows[i])
-			table.insert(rows[i], action)
+			for _, action in extra do
+				action.columns = free -- может быть дробным: 1,5 колонки
+				table.insert(rows[i], action)
+			end
 		end
 	end
 	for i, row in rows do
 		for _, key in row do
-			key.columns = key.wide and (m.compact and COLUMNS - #row + 1 or key.wide) or 1
+			if not key.wide then
+				key.columns = 1
+			elseif not m.compact then
+				key.columns = key.wide
+			end
 		end
 		local columns = 0
 		for _, key in row do
@@ -194,6 +212,10 @@ function Keyboard:_slide(animate)
 	self._slideToken = (self._slideToken or 0) + 1
 	local token = self._slideToken
 	local goal = self._shown and self._openPos or self._closedPos
+	if self._tween then
+		self._tween:Cancel() -- экран сменился во время выезда: иначе анимация вернёт клавиатуру на старое место
+		self._tween = nil
+	end
 	if not animate then
 		self.frame.Position = goal
 		self.frame.Visible = self._shown == true
@@ -206,6 +228,7 @@ function Keyboard:_slide(animate)
 			self.frame.Visible = self._shown == true
 		end
 	end)
+	self._tween = tween
 	tween:Play()
 end
 
@@ -275,11 +298,16 @@ function Keyboard:getText()
 	return self._text
 end
 
-function Keyboard:clear()
+-- Заменить набранное целиком (буквы подсказки). Сразу можно править, очищать и отправлять
+function Keyboard:setText(text)
 	self._pending = false
 	self._pendingToken += 1
-	self._text = ""
+	self._text = text
 	self:_refresh()
+end
+
+function Keyboard:clear()
+	self:setText("")
 end
 
 function Keyboard:setEnabled(enabled)
@@ -298,6 +326,7 @@ function Keyboard:destroy()
 	self.frame:Destroy()
 	self._changedEvent:Destroy()
 	self._submittedEvent:Destroy()
+	self._clearedEvent:Destroy()
 end
 
 return Keyboard

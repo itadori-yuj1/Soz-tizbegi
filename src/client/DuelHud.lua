@@ -365,8 +365,13 @@ function DuelHud:_placeDock(animate)
 	end
 	local goal = UDim2.fromOffset(self._x, y)
 	self._dockY = y
+	if self._dockTween then
+		self._dockTween:Cancel() -- экран сменился во время переезда дока
+		self._dockTween = nil
+	end
 	if animate then
-		TweenService:Create(self._dock, MOVE, { Position = goal }):Play()
+		self._dockTween = TweenService:Create(self._dock, MOVE, { Position = goal })
+		self._dockTween:Play()
 	else
 		self._dock.Position = goal
 	end
@@ -419,7 +424,8 @@ function DuelHud:_render(cells, caretAt, color)
 	end
 end
 
--- Набранное слово и буквы подсказки: они видны, пока набор с ними совпадает
+-- Набранное слово и пустые места до конца слова из подсказки: они видны, пока набор с ней совпадает.
+-- Сами буквы подсказки уже в поле ввода и в строке под ним (onHint).
 function DuelHud:_renderInput()
 	if not self._mine then
 		return
@@ -440,7 +446,7 @@ function DuelHud:_renderInput()
 		end
 		if fits then
 			for i = #typed + 1, hint.length do
-				cells[i] = { text = known[i] or "", ghost = true }
+				cells[i] = { text = "", ghost = true }
 			end
 		end
 	end
@@ -695,8 +701,18 @@ function DuelHud:onWord(word, mine)
 	end
 end
 
+-- «Тазарту»: поле уже пустое, убираем ошибку и места подсказки. Её буквы остаются в строке под полем
+function DuelHud:onCleared()
+	self._typed, self._hint = "", nil
+	self:_renderInput()
+	if self._errorToken == self._statusToken then
+		self:_setStatus(self._prompt or "", self._promptColor)
+	end
+end
+
 function DuelHud:onReject(message)
 	self:_setStatus("× " .. message, RED, 1.8) -- именно этот крестик: «✕» в шрифте нет
+	self._errorToken = self._statusToken
 	task.spawn(function()
 		for _, dx in { -6, 6, -4, 4, 0 } do
 			for _, tile in self._tiles do
@@ -732,11 +748,15 @@ function DuelHud:onTime(p)
 	self:_setStatus("+15 сек", GREEN, 1.2)
 end
 
+-- Подсказка встаёт в поле вместо набранного (клавиатуру меняет GameClient) и до конца хода видна строкой под ним
 function DuelHud:onHint(p)
 	self._hint = { text = p.text, length = p.length }
+	self._typed = p.text
 	self._boosts.hint = p.left
 	self:_refreshBoosts()
 	self:_renderInput()
+	local rest = math.max(p.length - #Rules.chars(p.text), 0)
+	self:_setPrompt("Көмек: " .. Rules.upper(p.text) .. string.rep("•", rest), GOLD) -- заодно убирает ошибку
 end
 
 function DuelHud:hide()

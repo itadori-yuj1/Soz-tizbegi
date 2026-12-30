@@ -422,7 +422,8 @@ end
 function MatchHud:_flashInput(color)
 	local frame = self._inputFrame
 	frame.BackgroundColor3 = color
-	TweenService:Create(frame, TweenInfo.new(0.5), { BackgroundColor3 = FIELD }):Play()
+	self._flash = TweenService:Create(frame, TweenInfo.new(0.5), { BackgroundColor3 = FIELD })
+	self._flash:Play()
 end
 
 function MatchHud:_shake()
@@ -523,6 +524,17 @@ function MatchHud:onReject(message)
 	self:_flashInput(RED)
 	self:_shake()
 	self:_setInfo(message, RED, 1.6)
+	self._errorToken = self._infoToken
+end
+
+-- «Тазарту»: поле уже пустое, вместе с ним убираем ошибку
+function MatchHud:onCleared()
+	self:setInput("")
+	if self._errorToken == self._infoToken then
+		self._flash:Cancel()
+		self._inputFrame.BackgroundColor3 = FIELD
+		self:_setInfo(self._infoDefault)
+	end
 end
 
 -- seatIndex: номер места из события (идентичность), who: имя только для подписи

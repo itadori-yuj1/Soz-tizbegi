@@ -119,6 +119,15 @@ keyboard.Changed:Connect(function(text)
 	end
 end)
 
+-- «Тазарту»: поле пустое, красная ошибка про старое слово больше не нужна
+keyboard.Cleared:Connect(function()
+	if mode == "practice" then
+		duel:onCleared()
+	else
+		hud:onCleared()
+	end
+end)
+
 -- Ракурс партии с ботом. Камере нужна открытая часть экрана: в ход игрока низ закрыт клавиатурой.
 local function duelShot(name)
 	if name == "EndCam" then
@@ -381,6 +390,7 @@ tableState.OnClientEvent:Connect(function(p)
 		end
 	elseif p.type == "hint" then
 		if mode == "practice" and p.turnId == currentTurnId then
+			keyboard:setText(p.text) -- вместо прошлого, возможно неверного, слова
 			duel:onHint(p)
 		end
 	elseif p.type == "notice" then
