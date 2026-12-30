@@ -27,6 +27,7 @@ StudKit.ICONS = {
 	coin = "rbxassetid://81781760189273", -- Currency/Coin/Golden Coin 1st Outline
 	cart = "rbxassetid://118530114512540", -- Main/Shopping Cart/Red Shopping Cart 1st Outline
 	practice = "rbxassetid://73410021124417", -- Item/Pencil/Yellow Pencil 1st Outline
+	heart = "rbxassetid://123551223225225", -- Heart/Heart 1st Outline
 }
 
 StudKit.COLORS = {

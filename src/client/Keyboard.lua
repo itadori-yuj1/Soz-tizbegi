@@ -7,6 +7,8 @@
 --   kb:setEnabled(false) -- когда не твой ход
 --   local top = kb:layout(metrics) -- верхний край клавиатуры, от него считается поле ввода
 
+local TweenService = game:GetService("TweenService")
+
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
 local StudKit = require(script.Parent.StudKit)
 
@@ -35,6 +37,8 @@ local KEY_H_PORTRAIT, KEY_H_LANDSCAPE = 48, 44
 local COMPACT_KEY_MIN, COMPACT_KEY_MAX = 38, 46
 Keyboard.COMPACT_TOP = 126 -- px холста над клавиатурой, которые нужны экрану партии (MatchHud)
 local BLEED = 80 -- фон продолжается ниже холста: под полоской «домой» нет щели
+
+local SLIDE = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 
 local make = StudKit.make
 
@@ -70,7 +74,7 @@ end
 
 function Keyboard.new(parent)
 	-- _pending: слово отправлено, ждём ответа сервера; повторная отправка и правка заблокированы
-	local self = setmetatable({ _text = "", _enabled = true, _rows = {}, _pending = false, _pendingToken = 0 }, Keyboard)
+	local self = setmetatable({ _text = "", _enabled = true, _shown = false, _rows = {}, _pending = false, _pendingToken = 0 }, Keyboard)
 
 	local changed = Instance.new("BindableEvent")
 	local submitted = Instance.new("BindableEvent")
@@ -146,7 +150,9 @@ end
 function Keyboard:layout(m)
 	local w, keyW, keyH, h, pad = Keyboard.grid(m)
 	local top = m.H - h
-	self.frame.Position = UDim2.fromOffset((m.W - w) / 2, top)
+	self._openPos = UDim2.fromOffset((m.W - w) / 2, top)
+	self._closedPos = UDim2.fromOffset((m.W - w) / 2, m.H + BLEED) -- целиком под краем экрана
+	self:_slide(false)
 	self.frame.Size = UDim2.fromOffset(w, h)
 
 	local rows = self._rows
@@ -182,6 +188,34 @@ function Keyboard:layout(m)
 		end
 	end
 	return top
+end
+
+function Keyboard:_slide(animate)
+	self._slideToken = (self._slideToken or 0) + 1
+	local token = self._slideToken
+	local goal = self._shown and self._openPos or self._closedPos
+	if not animate then
+		self.frame.Position = goal
+		self.frame.Visible = self._shown == true
+		return
+	end
+	self.frame.Visible = true
+	local tween = TweenService:Create(self.frame, SLIDE, { Position = goal })
+	tween.Completed:Once(function()
+		if self._slideToken == token then
+			self.frame.Visible = self._shown == true
+		end
+	end)
+	tween:Play()
+end
+
+-- Выдвинуть клавиатуру или убрать за нижний край. animate = true: плавно
+function Keyboard:setShown(shown, animate)
+	if self._shown == shown then
+		return
+	end
+	self._shown = shown
+	self:_slide(animate == true)
 end
 
 function Keyboard:_refresh()

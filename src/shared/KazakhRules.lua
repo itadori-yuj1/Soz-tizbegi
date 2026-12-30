@@ -74,6 +74,20 @@ function KazakhRules.chars(word)
 	return out
 end
 
+local LOWER_TO_UPPER = {}
+for upper, lower in UPPER_TO_LOWER do
+	LOWER_TO_UPPER[lower] = upper
+end
+
+-- Заглавными: только для показа, сервер работает со строчными
+function KazakhRules.upper(text)
+	local out = {}
+	for _, cp in utf8.codes(text) do
+		out[#out + 1] = utf8.char(LOWER_TO_UPPER[cp] or cp)
+	end
+	return table.concat(out)
+end
+
 function KazakhRules.firstLetter(word)
 	return word:sub(1, utf8.offset(word, 2) - 1)
 end

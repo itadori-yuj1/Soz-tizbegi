@@ -22,7 +22,7 @@
 
 ## Протокол (RemoteEvent'ы в ReplicatedStorage.SozRemotes)
 
-- клиент -> сервер: `SubmitWord(text)`, `JoinPractice(level, botCount)`
+- клиент -> сервер: `SubmitWord(text)`, `JoinPractice(level)`, `UseBoost(turnId, kind)`
 - сервер -> клиент: `LeaveMatch()` (кнопка «Шығу»), `TableState(payload)`, где `payload.type`:
   `start`, `turn` (who, letter, deadline, turnTime, round, seats), `word` (by, word, nextLetter),
   `reject` (reason: format | letter | unknown | used), `timeout`, `eliminated`, `end`.
@@ -43,7 +43,7 @@
 
 - Для сохранения в Studio: Game Settings -> Security -> «Enable Studio Access to API Services». Без этого профиль живёт только в памяти.
 - Покупка за Robux: создай Developer Product на каждый платный пак (Creator Hub -> Monetization) и впиши ID в `ProductId` в `KeySoundsConfig.lua`. `0` = за Robux не продаётся.
-- Награды: `COINS_WIN` / `COINS_PLAY` в `Config.lua`. За тренировку с ботом монеты не даются.
+- Награды: `COINS_WIN` / `COINS_PLAY` в `Config.lua`. За партию с ботом: `BOT_MATCH` там же (очки, серия и до 20 монет в сутки).
 - Блокировка сессий (DataService): лок на сервер с обновлением при автосохранении (90 с) и перехватом протухшего лока (240 с), чтобы после падения сервера вход не блокировался надолго. Проверить можно только с двумя серверами (Studio этого не покажет).
 
 ## Дальше

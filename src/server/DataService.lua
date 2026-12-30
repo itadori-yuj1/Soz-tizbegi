@@ -47,6 +47,12 @@ local function defaultData()
 		coins = 0,
 		owned = { [KeySoundsConfig.DEFAULT_ID] = true },
 		equipped = KeySoundsConfig.DEFAULT_ID,
+		-- игра против бота
+		points = 0,
+		streak = 0, -- побед подряд
+		bestStreak = 0,
+		botDay = 0, -- сутки UTC, к которым относится botCoins
+		botCoins = 0, -- монет получено с ботов за эти сутки
 	}
 end
 
@@ -63,6 +69,9 @@ function DataService.snapshot(player)
 		coins = entry.data.coins,
 		owned = table.clone(entry.data.owned),
 		equipped = entry.data.equipped,
+		points = entry.data.points,
+		streak = entry.data.streak,
+		bestStreak = entry.data.bestStreak,
 	}
 end
 
@@ -100,6 +109,10 @@ local function applyExisting(data, saved)
 		return
 	end
 	data.coins = math.max(0, math.floor(tonumber(saved.coins) or 0))
+	-- в профилях до игры с ботом этих полей нет: остаются нули
+	for _, field in { "points", "streak", "bestStreak", "botDay", "botCoins" } do
+		data[field] = math.max(0, math.floor(tonumber(saved[field]) or 0))
+	end
 	if type(saved.owned) == "table" then
 		for id, v in saved.owned do
 			if v == true and KeySoundsConfig.get(id) then
@@ -320,6 +333,34 @@ function DataService.grantCoins(player, amount)
 	end
 	entry.data.coins += math.floor(amount)
 	sync(player)
+end
+
+-- Итог партии с ботом. result = { won, points, coins, coinsPerDay }, числа считает сервер.
+-- Возвращает, что начислено на самом деле (монеты ограничены суточным пределом), или nil без профиля.
+function DataService.recordBotMatch(player, result)
+	local entry = profiles[player]
+	if not entry then
+		return nil
+	end
+	local data = entry.data
+	local day = os.time() // 86400
+	if data.botDay ~= day then
+		data.botDay, data.botCoins = day, 0
+	end
+	local coins = math.clamp(result.coins, 0, math.max(0, result.coinsPerDay - data.botCoins))
+	data.botCoins += coins
+	data.coins += coins
+	data.points += result.points
+	data.streak = result.won and data.streak + 1 or 0
+	data.bestStreak = math.max(data.bestStreak, data.streak)
+	sync(player)
+	return {
+		coins = coins,
+		points = result.points,
+		streak = data.streak,
+		bestStreak = data.bestStreak,
+		capped = coins < result.coins,
+	}
 end
 
 function DataService.spendCoins(player, amount)
