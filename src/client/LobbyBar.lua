@@ -1,9 +1,10 @@
--- Панель лобби: колонка плиток «Дүкен» и «Жаттығу» у левого края и счётчик монет под ней.
+-- Панель лобби: плитки «Дүкен», «Жаттығу» и «Профиль» у левого края и счётчик монет под ними.
 -- В полосе кнопок Roblox ничего нет: холст начинается под ней.
 -- Левый край холста уже безопасный (CoreUISafeInsets): вырез камеры учтён при любом повороте.
---   телефон горизонтально: колонка сразу под полосой, монеты между колонкой и джойстиком;
---   планшет: колонка у середины экрана, монеты под ней, выше джойстика;
---   ПК: колонка у середины экрана (ниже окна чата Roblox), монеты в левом нижнем углу.
+--   ПК: три плитки столбиком у середины экрана (ниже окна чата Roblox), монеты в левом нижнем углу;
+--   телефон и планшет: над джойстиком на три ряда места нет, «Профиль» стоит справа от «Дүкен»,
+--   а под ним стрелка. Монеты между плитками и джойстиком;
+--   низкое окно на ПК: плитки как на телефоне.
 -- Стрелка ToggleButton сворачивает плитки и монеты (CollapsibleCluster) за левый край, сама остаётся у края.
 
 local TweenService = game:GetService("TweenService")
@@ -47,14 +48,18 @@ function LobbyBar.measure(m)
 
 	local tile = m.compact and TILE_PHONE or math.clamp(h * TILE_SHARE, TILE_BASE, TILE_MAX)
 	tile = math.clamp((floor - TOP - coin - COIN_GAP - gap) / 2, TILE_MIN, tile)
-	local column = tile * 2 + gap
+	local chat = h * CHAT_SHARE + CHAT_BASE
+	local grid = hasStick or chat + tile * 3 + gap * 2 + COIN_GAP + coin > floor
+	local column = grid and tile * 2 + gap or tile * 3 + gap * 2
 
 	local y = TOP
 	if not m.compact then
-		y = math.max((h - column) / 2, h * CHAT_SHARE + CHAT_BASE)
+		y = math.max((h - column) / 2, chat)
 		y = math.max(TOP, math.min(y, floor - coin - COIN_GAP - column))
 	end
 	local coinY = hasStick and y + column + COIN_GAP or floor - coin
+	-- стрелка: у столбика напротив середины, в сетке напротив нижнего ряда
+	local toggleMid = grid and y + tile * 1.5 + gap or y + column / 2
 
 	local px = 1 / m.scale
 	return {
@@ -62,23 +67,24 @@ function LobbyBar.measure(m)
 		y = y * px,
 		tile = tile * px,
 		gap = gap * px,
+		grid = grid,
 		coinY = coinY * px,
 		coinW = coin * COIN_ASPECT * px,
 		coinH = coin * px,
 		toggleX = (LEFT + tile + TOGGLE_GAP) * px,
-		toggleY = math.max((y + (column - TOGGLE_H) / 2) * px, BANNER_BOTTOM),
+		toggleY = math.max((toggleMid - TOGGLE_H / 2) * px, BANNER_BOTTOM),
 		toggleW = TOGGLE_W * px,
 		toggleH = TOGGLE_H * px,
-		slide = (LEFT + math.max(tile, coin * COIN_ASPECT) + OFFSCREEN) * px,
+		slide = (LEFT + math.max(grid and tile * 2 + gap or tile, coin * COIN_ASPECT) + OFFSCREEN) * px,
 	}
 end
 
--- Ячейка столбика. Плитка сжимается и растёт внутри неё, поэтому соседи при нажатии не сдвигаются.
-local function slot(parent, name, order)
-	return make("Frame", { Name = name, BackgroundTransparency = 1, LayoutOrder = order }, parent)
+-- Место плитки. Плитка сжимается и растёт внутри него, поэтому соседи при нажатии не сдвигаются.
+local function slot(parent, name)
+	return make("Frame", { Name = name, BackgroundTransparency = 1 }, parent)
 end
 
--- callbacks: { onPractice(), onShop(), onToggled() }
+-- callbacks: { onPractice(), onShop(), onProfile(), onToggled() }
 function LobbyBar.new(canvas, callbacks)
 	local root = make("Frame", {
 		Name = "LobbyBar",
@@ -106,14 +112,9 @@ function LobbyBar.new(canvas, callbacks)
 		_tilesReadyAt = 0,
 		_onToggled = callbacks.onToggled,
 	}, LobbyBar)
-	self._list = make("UIListLayout", {
-		FillDirection = Enum.FillDirection.Vertical,
-		HorizontalAlignment = Enum.HorizontalAlignment.Left,
-		VerticalAlignment = Enum.VerticalAlignment.Top,
-		SortOrder = Enum.SortOrder.LayoutOrder,
-	}, tiles)
-	self._shopSlot = slot(tiles, "ShopSlot", 1)
-	self._practiceSlot = slot(tiles, "PracticeSlot", 2)
+	self._shopSlot = slot(tiles, "ShopSlot")
+	self._practiceSlot = slot(tiles, "PracticeSlot")
+	self._profileSlot = slot(tiles, "ProfileSlot")
 
 	local function guarded(fn)
 		return function()
@@ -137,6 +138,13 @@ function LobbyBar.new(canvas, callbacks)
 		Theme = "blue",
 		Icon = StudKit.ICONS.practice,
 		OnActivated = guarded(callbacks.onPractice),
+	})
+	StudKit.tile(self._profileSlot, {
+		Name = "Profile",
+		Text = "Профиль",
+		Theme = "yellow",
+		Icon = StudKit.ICONS.player,
+		OnActivated = guarded(callbacks.onProfile),
 	})
 	self._coins, self._count = StudKit.coinCounter(cluster, {})
 
@@ -163,6 +171,9 @@ end
 function LobbyBar:_updateRight()
 	local r = self._r
 	self.right = (self.collapsed and r.x or r.toggleX) + r.toggleW + 3 -- 3: обводка
+	if r.grid and not self.collapsed then
+		self.right = math.max(self.right, r.x + r.tile * 2 + r.gap + 4)
+	end
 end
 
 -- Свернуть или вернуть блок. Пока идёт анимация, новые нажатия не принимаются.
@@ -214,13 +225,27 @@ function LobbyBar:layout(m)
 	local r = LobbyBar.measure(m)
 	self._r = r
 	self._tiles.Position = UDim2.fromOffset(r.x, r.y)
-	self._tiles.Size = UDim2.fromOffset(r.tile, r.tile * 2 + r.gap)
-	self._list.Padding = UDim.new(0, r.gap)
-	self._shopSlot.Size = UDim2.fromOffset(r.tile, r.tile)
-	self._practiceSlot.Size = UDim2.fromOffset(r.tile, r.tile)
+	local step = r.tile + r.gap
+	self._tiles.Size = UDim2.fromOffset(r.grid and step + r.tile or r.tile, step * (r.grid and 1 or 2) + r.tile)
+	for i, s in { self._shopSlot, self._practiceSlot, self._profileSlot } do
+		s.Size = UDim2.fromOffset(r.tile, r.tile)
+		s.Position = UDim2.fromOffset(0, (i - 1) * step)
+	end
+	if r.grid then
+		self._profileSlot.Position = UDim2.fromOffset(step, 0)
+	end
 	StudKit.place(self._coins, r.x, r.coinY, r.coinW, r.coinH)
 	self._toggleSlot.Size = UDim2.fromOffset(r.toggleW, r.toggleH)
 	self:_snap()
+end
+
+-- Правый край плиток, стоящих у верха экрана (там же, где баннер), или 0
+function LobbyBar:topRight()
+	local r = self._r
+	if self.collapsed or not r.grid or r.y > BANNER_BOTTOM then
+		return 0
+	end
+	return r.x + r.tile * 2 + r.gap + 4 -- 4: обводка
 end
 
 function LobbyBar:setCoins(coins)

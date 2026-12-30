@@ -11,6 +11,8 @@ local MatchHud = require(script.Parent.MatchHud)
 local DuelHud = require(script.Parent.DuelHud)
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
 local TableCamera = require(script.Parent.TableCamera)
+local ProfileUi = require(script.Parent.ProfileUi)
+local StreakBadges = require(script.Parent.StreakBadges)
 local ShopUi = require(script.Parent.ShopUi)
 local StudKit = require(script.Parent.StudKit)
 local LobbyBar = require(script.Parent.LobbyBar)
@@ -97,14 +99,16 @@ local mode = nil
 local lastLevel = "easy"
 local inGame = false
 local practiceEnded = false -- партия с ботом закончилась, игрок ещё за столом с экраном результата
-local lobbyBar, shop
+local lobbyBar, shop, profileUi
+local lastProfile = nil
 local LOBBY_BANNER_TOP = 8 -- в лобби баннер стоит под полосой кнопок Roblox, а не в ней
 
 local function refreshLobbyUi()
 	local inLobby = (mode == nil) and not inGame
 	lobbyBar:setVisible(inLobby)
-	hud:setBannerTop(inLobby and LOBBY_BANNER_TOP or nil)
+	hud:setBannerTop(inLobby and LOBBY_BANNER_TOP or nil, inLobby and lobbyBar:topRight() or nil)
 	TableSigns.setHidden(inGame or mode == "practice")
+	StreakBadges.setHidden(inGame or mode == "practice")
 end
 
 keyboard.Changed:Connect(function(text)
@@ -141,8 +145,12 @@ shop = ShopUi.new(screen.canvas, {
 	end,
 })
 
+profileUi = ProfileUi.new(screen.canvas, { id = player.UserId, name = player.Name, displayName = player.DisplayName })
+
 profileUpdate.OnClientEvent:Connect(function(profile)
+	lastProfile = profile
 	shop:setProfile(profile)
+	profileUi:setProfile(profile)
 	KeySoundPlayer.SetPack(profile.equipped)
 	lobbyBar:setCoins(profile.coins)
 end)
@@ -180,7 +188,10 @@ local function updateSignsArea()
 end
 
 lobbyBar = LobbyBar.new(screen.canvas, {
-	onToggled = updateSignsArea,
+	onToggled = function()
+		updateSignsArea()
+		refreshLobbyUi() -- ширина баннера зависит от плиток
+	end,
 	onPractice = function()
 		hud:showMenu(startPractice, function()
 			hud:hideOverlay()
@@ -189,12 +200,17 @@ lobbyBar = LobbyBar.new(screen.canvas, {
 	onShop = function()
 		shop:open()
 	end,
+	onProfile = function()
+		requestProfile:FireServer() -- свежие числа с сервера, в том числе время в игре
+		profileUi:open()
+	end,
 })
 
 -- Единственное место, где считается раскладка: сразу и при каждом изменении экрана
 screen.onLayout(function(m)
 	lobbyBar:layout(m)
 	shop:layout(m)
+	profileUi:layout(m)
 	local keyboardTop = keyboard:layout(m) -- поле ввода отсчитывается от верха клавиатуры
 	hud:layout(m, keyboardTop)
 	duel:layout(m, keyboardTop)
@@ -205,6 +221,7 @@ screen.onLayout(function(m)
 	updateSignsArea()
 end)
 TableSigns.start()
+StreakBadges.start(player:WaitForChild("PlayerGui"))
 
 -- «Шығу»: встать из-за стола / выйти из партии с ботом
 local function leave()
@@ -247,6 +264,7 @@ local function enterMatch(p)
 	practiceEnded = false
 	setMatchChrome(true)
 	shop:close()
+	profileUi:close()
 	hud:hideOverlay()
 	hud:setBanner(nil)
 	keyboard:clear()
@@ -304,6 +322,7 @@ tableState.OnClientEvent:Connect(function(p)
 		if not inGame then
 			mode = "table"
 			shop:close()
+			profileUi:close()
 			refreshLobbyUi()
 			if p.countdown then
 				hud:setBanner(("Ойын %d с кейін басталады (%d/%d)"):format(p.countdown, p.seated, p.capacity))
@@ -431,6 +450,7 @@ tableState.OnClientEvent:Connect(function(p)
 			won = p.winnerId ~= nil and p.winnerId == player.UserId,
 			winner = p.winner,
 			reward = p.reward,
+			total = lastProfile, -- сервер присылает профиль раньше итога партии
 			note = p.aborted and "ойын тоқтатылды" or (p.short and "ойын есептелмеді" or nil),
 		}
 		if mode == "practice" then

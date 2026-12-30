@@ -28,6 +28,12 @@ StudKit.ICONS = {
 	cart = "rbxassetid://118530114512540", -- Main/Shopping Cart/Red Shopping Cart 1st Outline
 	practice = "rbxassetid://73410021124417", -- Item/Pencil/Yellow Pencil 1st Outline
 	heart = "rbxassetid://123551223225225", -- Heart/Heart 1st Outline
+	fire = "rbxassetid://110569308449201", -- Main/Fire 2/Fire Outline
+	trophy = "rbxassetid://85191169051998", -- Item/Trophy/Golden Trophy 1st Outline
+	star = "rbxassetid://105103627769338", -- Main/Star/Golden Star 1st Outline
+	book = "rbxassetid://116366045684496", -- Item/Book/Blue Book 1st Outline
+	clock = "rbxassetid://77081812380832", -- Item/Clock/Clock 1st Outline
+	player = "rbxassetid://84565274576236", -- Player/Player/Player 1st Outline
 }
 
 StudKit.COLORS = {

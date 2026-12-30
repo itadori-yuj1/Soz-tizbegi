@@ -13,6 +13,7 @@ local ShopService = {}
 function ShopService.init(remotes)
 	-- Снимок профиля -> клиенту
 	DataService.setSyncHandler(function(player, snapshot)
+		player:SetAttribute("Streak", snapshot.streak) -- огонёк над головой видят все игроки
 		remotes.profileUpdate:FireClient(player, snapshot)
 	end)
 
