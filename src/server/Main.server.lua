@@ -101,6 +101,7 @@ local function botReward(player, level, seat, isWinner, info)
 	local cfg = Config.BOT_MATCH
 	return DataService.recordBotMatch(player, {
 		won = isWinner,
+		words = seat.accepted,
 		points = seat.accepted * cfg.POINTS_WORD[level] + (isWinner and cfg.POINTS_WIN[level] or 0),
 		coins = isWinner and cfg.COINS_WIN[level] or 0,
 		coinsPerDay = cfg.COINS_PER_DAY,

@@ -644,6 +644,7 @@ function TableService:_startGame(tbl)
 		if not seat.player or (info and info.short) then
 			return { coins = 0 }
 		end
+		DataService.recordMatch(seat.player, isWinner, seat.accepted)
 		local coins = isWinner and Config.COINS_WIN or Config.COINS_PLAY
 		DataService.grantCoins(seat.player, coins)
 		return { coins = coins }

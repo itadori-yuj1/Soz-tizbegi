@@ -58,6 +58,7 @@ function MatchHud.new(canvas)
 		_columnW = 366,
 		_canvasW = 390,
 		_bannerTop = nil,
+		_bannerLeft = 0,
 		_strip = nil,
 	}, MatchHud)
 
@@ -238,12 +239,14 @@ function MatchHud:_placeBanner()
 		StudKit.place(self._bannerFrame, strip.x + strip.w - MARGIN - w, strip.y + (strip.h - 40) / 2, w, 40)
 		return
 	end
-	local w = math.min(self._canvasW - MARGIN * 2, 420)
+	-- в лобби баннер по центру, но не шире просвета рядом с плитками
+	local w = math.min(self._canvasW - MARGIN * 2, 420, self._canvasW - (self._bannerLeft + MARGIN) * 2)
 	StudKit.place(self._bannerFrame, (self._canvasW - w) / 2, self._bannerTop or TOP, w, 48)
 end
 
--- В лобби баннер опускается под полосу кнопок Roblox
-function MatchHud:setBannerTop(y)
+-- В лобби баннер опускается под полосу кнопок Roblox. left: правый край плиток, если они на той же высоте
+function MatchHud:setBannerTop(y, left)
+	self._bannerLeft = left or 0
 	self._bannerTop = y and math.max(y, 4) -- не выше холста: там кнопки Roblox
 	self:_placeBanner()
 end
@@ -622,9 +625,10 @@ function MatchHud:showEnd(info)
 			self:_leavePressed()
 		end } }
 
-	-- партия с ботом: ещё очки и серия побед
+	-- партия с ботом: ещё очки (за партию и всего) и серия побед. info.total — профиль уже после начисления
 	local points = info.reward and info.reward.points
-	local lines = (info.winner and 1 or 0) + 1 + (points and 1 or 0) + (info.nextIn and 1 or 0)
+	local total = info.total or {}
+	local lines = (info.winner and 1 or 0) + 1 + (points and 2 or 0) + (info.nextIn and 1 or 0)
 	local s = self:_windowSize()
 	local win = StudKit.window(self._gui, {
 		Name = "EndScreen",
@@ -652,7 +656,8 @@ function MatchHud:showEnd(info)
 		line("Жеңімпаз: " .. info.winner, WHITE)
 	end
 	if points then
-		line(("Ұпай: +%d · Жеңіс сериясы: %d"):format(points, info.reward.streak or 0), WHITE)
+		line(("Ұпай: +%d · барлығы: %d"):format(points, total.points or points), WHITE)
+		line(("Жеңіс сериясы: %d"):format(total.streak or info.reward.streak or 0), WHITE)
 	end
 	local coins = info.reward and info.reward.coins or 0
 	local rewardText = ("Марапат: +%d"):format(coins)

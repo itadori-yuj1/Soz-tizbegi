@@ -53,6 +53,10 @@ local function defaultData()
 		bestStreak = 0,
 		botDay = 0, -- сутки UTC, к которым относится botCoins
 		botCoins = 0, -- монет получено с ботов за эти сутки
+		-- статистика для окна «Профиль»: все засчитанные партии, с людьми и с ботом
+		wins = 0,
+		words = 0, -- принятых слов
+		playTime = 0, -- секунд в игре
 	}
 end
 
@@ -60,11 +64,19 @@ function DataService.setSyncHandler(fn)
 	syncHandler = fn
 end
 
+-- Добавляет в профиль время с прошлого вызова, целыми секундами
+local function countTime(entry)
+	local passed = math.floor(os.clock() - entry.timeMark)
+	entry.timeMark += passed
+	entry.data.playTime += passed
+end
+
 function DataService.snapshot(player)
 	local entry = profiles[player]
 	if not entry then
 		return nil
 	end
+	countTime(entry)
 	return {
 		coins = entry.data.coins,
 		owned = table.clone(entry.data.owned),
@@ -72,6 +84,9 @@ function DataService.snapshot(player)
 		points = entry.data.points,
 		streak = entry.data.streak,
 		bestStreak = entry.data.bestStreak,
+		wins = entry.data.wins,
+		words = entry.data.words,
+		playTime = entry.data.playTime,
 	}
 end
 
@@ -109,10 +124,11 @@ local function applyExisting(data, saved)
 		return
 	end
 	data.coins = math.max(0, math.floor(tonumber(saved.coins) or 0))
-	-- в профилях до игры с ботом этих полей нет: остаются нули
-	for _, field in { "points", "streak", "bestStreak", "botDay", "botCoins" } do
+	-- в старых профилях этих полей нет: остаются нули
+	for _, field in { "points", "streak", "bestStreak", "botDay", "botCoins", "wins", "words", "playTime" } do
 		data[field] = math.max(0, math.floor(tonumber(saved[field]) or 0))
 	end
+	data.wins = math.max(data.wins, data.bestStreak) -- побед не меньше, чем в лучшей серии: раньше их не считали
 	if type(saved.owned) == "table" then
 		for id, v in saved.owned do
 			if v == true and KeySoundsConfig.get(id) then
@@ -170,7 +186,7 @@ function DataService.load(player)
 		return
 	end
 
-	local entry = { data = defaultData(), key = key, persist = true, lost = false }
+	local entry = { data = defaultData(), key = key, persist = true, lost = false, timeMark = os.clock() }
 
 	if not ok then
 		if RunService:IsStudio() then
@@ -283,6 +299,7 @@ function writeProfile(player, entry, release)
 	if entry.lost then
 		return false
 	end
+	countTime(entry)
 
 	local lostLock = false
 	local ok, err = pcall(function()
@@ -335,7 +352,21 @@ function DataService.grantCoins(player, amount)
 	sync(player)
 end
 
--- Итог партии с ботом. result = { won, points, coins, coinsPerDay }, числа считает сервер.
+local function addMatch(data, won, words)
+	data.wins += won and 1 or 0
+	data.words += words or 0
+end
+
+-- Засчитанная партия за столом с людьми: только статистика, монеты начисляет grantCoins
+function DataService.recordMatch(player, won, words)
+	local entry = profiles[player]
+	if entry then
+		addMatch(entry.data, won, words)
+		sync(player)
+	end
+end
+
+-- Итог партии с ботом. result = { won, words, points, coins, coinsPerDay }, числа считает сервер.
 -- Возвращает, что начислено на самом деле (монеты ограничены суточным пределом), или nil без профиля.
 function DataService.recordBotMatch(player, result)
 	local entry = profiles[player]
@@ -351,6 +382,7 @@ function DataService.recordBotMatch(player, result)
 	data.botCoins += coins
 	data.coins += coins
 	data.points += result.points
+	addMatch(data, result.won, result.words)
 	data.streak = result.won and data.streak + 1 or 0
 	data.bestStreak = math.max(data.bestStreak, data.streak)
 	sync(player)

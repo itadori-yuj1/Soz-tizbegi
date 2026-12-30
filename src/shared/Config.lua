@@ -41,6 +41,13 @@ return {
 	-- свободных столов для обычных партий. Иначе тренировка идёт там, где игрок стоит.
 	PRACTICE_KEEP_FREE = 2,
 
+	-- Огонёк с серией побед над игроком. Свою картинку можно вписать как "rbxassetid://ЧИСЛО".
+	-- STREAK_ICON = "" — стандартный огонёк (StudKit.ICONS.fire); STREAK_ICON_BY_USER — личная картинка по UserId.
+	STREAK_ICON = "",
+	STREAK_ICON_BY_USER = {
+		-- [123456789] = "rbxassetid://0",
+	},
+
 	-- Партия против бота за столом («Жаттығу»). У обычных столов свои числа: LIVES, TURN_TIME_*, COINS_*
 	BOT_MATCH = {
 		NAME = "Буквоед",
