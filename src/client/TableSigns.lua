@@ -6,7 +6,10 @@
 -- Свойства меняются только локально: сервер и сам плейс этих изменений не видят.
 
 local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+
+local Trove = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Trove"))
 
 local TableSigns = {}
 
@@ -20,7 +23,28 @@ local hidden = false
 -- px экрана: таблички держатся ниже полосы Roblox и правее плиток лобби
 local safeTop, safeLeft = 0, 0
 
+local trove = Trove.new() -- слежение за столами, весь срок жизни контроллера
+local viewTrove = Trove.new() -- покадровый расчёт: чистится на время партии
+local tableTroves = {} -- [Model] = Trove стола: чистится, когда стол удалили или выгрузил стриминг
+
+local function release(model)
+	local tableTrove = tableTroves[model]
+	if tableTrove then
+		tableTroves[model] = nil
+		tableTrove:Destroy()
+	end
+end
+
 local function adopt(model)
+	release(model)
+	local tableTrove = Trove.new()
+	tableTroves[model] = tableTrove
+	local own = {} -- таблички этого стола
+	tableTrove:Add(function()
+		for gui in own do
+			signs[gui] = nil
+		end
+	end)
 	-- в момент репликации модель может приехать раньше таблички
 	local function add(gui)
 		if gui:IsA("BillboardGui") and not signs[gui] then
@@ -29,13 +53,14 @@ local function adopt(model)
 				gui:SetAttribute("BaseSize", gui.Size)
 			end
 			signs[gui] = gui:GetAttribute("BaseSize")
+			own[gui] = true
 			gui.Enabled = not hidden
 		end
 	end
 	for _, d in model:GetDescendants() do
 		add(d)
 	end
-	model.DescendantAdded:Connect(add)
+	tableTrove:Connect(model.DescendantAdded, add)
 end
 
 -- Чистый расчёт: центр (x, y) и размер (w, h) в px экрана -> множитель размера и сдвиг в px
@@ -75,9 +100,6 @@ function TableSigns.covered(list)
 end
 
 local function update()
-	if hidden then
-		return
-	end
 	local cam = workspace.CurrentCamera
 	local viewport = cam.ViewportSize
 	local perStud = viewport.Y / (2 * math.tan(math.rad(cam.FieldOfView) / 2)) -- px на стад на расстоянии 1
@@ -114,12 +136,29 @@ local function update()
 	end
 end
 
+local function refreshView()
+	viewTrove:Clean()
+	if not hidden then
+		viewTrove:Connect(RunService.RenderStepped, update)
+	end
+end
+
 function TableSigns.start()
 	for _, model in CollectionService:GetTagged(TAG_TABLE) do
 		adopt(model)
 	end
-	CollectionService:GetInstanceAddedSignal(TAG_TABLE):Connect(adopt)
-	RunService.RenderStepped:Connect(update)
+	trove:Connect(CollectionService:GetInstanceAddedSignal(TAG_TABLE), adopt)
+	trove:Connect(CollectionService:GetInstanceRemovedSignal(TAG_TABLE), release)
+	refreshView()
+end
+
+-- Снять контроллер целиком: все подключения отключаются, таблички остаются как есть
+function TableSigns.destroy()
+	viewTrove:Destroy()
+	trove:Destroy()
+	for model in tableTroves do
+		release(model)
+	end
 end
 
 -- top: нижний край полосы Roblox, left: правый край плиток лобби, px экрана
@@ -127,8 +166,13 @@ function TableSigns.setSafeArea(top, left)
 	safeTop, safeLeft = top, left
 end
 
+-- Вызывается при каждой смене экрана, в том числе в начале и в конце партии
 function TableSigns.setHidden(value)
+	if hidden == value then
+		return
+	end
 	hidden = value
+	refreshView()
 	for gui in signs do
 		gui.Enabled = not value
 	end
