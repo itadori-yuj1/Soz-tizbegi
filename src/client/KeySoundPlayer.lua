@@ -3,17 +3,22 @@
 -- Для обычных букв: пул из POOL_SIZE заранее созданных Sound, проигрываются по кругу,
 -- чтобы быстрые нажатия не обрезали друг друга и не создавали новых объектов.
 -- Остальные звуки (стереть/отправить/принято/ошибка/тик) по одному Sound.
--- При смене пака старые Sound уничтожаются: утечек нет.
+-- При смене пака старые Sound уничтожает Trove: утечек нет.
+-- Частые нажатия: буквы звучат не чаще раза в MIN_KEY_GAP, повторное прослушивание обрывает прошлое.
 
 local ContentProvider = game:GetService("ContentProvider")
-local Debris = game:GetService("Debris")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
 
-local KeySoundsConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("KeySoundsConfig"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local KeySoundsConfig = require(Shared:WaitForChild("KeySoundsConfig"))
+local Trove = require(Shared:WaitForChild("Trove"))
 
 local POOL_SIZE = 8 -- 5 тоже работает, но при быстрой печати звуки начнут обрываться
 local VOLUME_MIN, VOLUME_MAX = 0.9, 1.0
+local MIN_KEY_GAP = 0.03 -- с: почти одновременные нажатия дают один щелчок, а не треск
+local PREVIEW_STEP = 0.14 -- с между щелчками при прослушивании
+local PREVIEW_TAIL = 2 -- с: последний щелчок доигрывает, потом звуки прослушивания удаляются
 
 local KeySoundPlayer = {}
 
@@ -24,16 +29,19 @@ local keyPool: { Sound } = {}
 local keyIndex = 0
 local singles: { [string]: Sound } = {}
 local speedMul: { [string]: number } = {} -- множитель тона, если звук взят из запасного
+local lastKeyAt = 0 -- os.clock() последнего щелчка буквы
+local packTrove = Trove.new() -- звуки выбранного пака
+local previewTrove = Trove.new() -- прослушивание в магазине
 
 local folder = Instance.new("Folder")
 folder.Name = "KeySounds"
 folder.Parent = SoundService
 
-local function newSound(name: string, id: string): Sound?
+local function newSound(trove: Trove.Trove, name: string, id: string): Sound?
 	if id == "" then
 		return nil
 	end
-	local s = Instance.new("Sound")
+	local s = trove:Add(Instance.new("Sound"))
 	s.Name = name
 	s.SoundId = id
 	s.Parent = folder
@@ -41,7 +49,7 @@ local function newSound(name: string, id: string): Sound?
 end
 
 local function clear()
-	folder:ClearAllChildren() -- уничтожает все Sound прошлого пака
+	packTrove:Clean() -- уничтожает все Sound прошлого пака
 	table.clear(keyPool)
 	table.clear(singles)
 	table.clear(speedMul)
@@ -84,7 +92,7 @@ function KeySoundPlayer.SetPack(packId: string)
 	currentPack = pack
 
 	for i = 1, POOL_SIZE do
-		local s = newSound("Key" .. i, pack.KeySoundId)
+		local s = newSound(packTrove, "Key" .. i, pack.KeySoundId)
 		if s then
 			keyPool[#keyPool + 1] = s
 		end
@@ -100,7 +108,7 @@ function KeySoundPlayer.SetPack(packId: string)
 				end
 			end
 		end
-		local s = newSound(name, useId)
+		local s = newSound(packTrove, name, useId)
 		if s then
 			singles[name] = s
 			speedMul[name] = mul
@@ -126,6 +134,7 @@ function KeySoundPlayer.Preview(packId: string)
 	if not pack or not enabled then
 		return
 	end
+	previewTrove:Clean() -- нажали «Тыңдау» ещё раз: начинаем заново, звуки не копятся
 	local lo, hi = pack.PitchRange[1], pack.PitchRange[2]
 	local seq: { { string | number } } = {}
 	for _ = 1, 5 do
@@ -133,20 +142,21 @@ function KeySoundPlayer.Preview(packId: string)
 	end
 	table.insert(seq, { pack.BackspaceSoundId ~= "" and pack.BackspaceSoundId or pack.KeySoundId, pack.BackspaceSoundId ~= "" and 1 or 0.75 })
 	table.insert(seq, { pack.SubmitSoundId ~= "" and pack.SubmitSoundId or pack.KeySoundId, pack.SubmitSoundId ~= "" and 1 or 1.25 })
-	task.spawn(function()
+	previewTrove:Add(task.spawn(function()
+		local played: { Sound } = {}
 		for _, item in seq do
-			local id, speed = item[1] :: string, item[2] :: number
-			if id ~= "" then
-				local s = Instance.new("Sound")
-				s.SoundId = id
-				s.PlaybackSpeed = speed
-				s.Parent = folder
-				s:Play()
-				Debris:AddItem(s, 3)
+			local s = newSound(previewTrove, "Preview", item[1] :: string)
+			if s then
+				played[#played + 1] = s
+				fire(s, item[2] :: number)
 			end
-			task.wait(0.14)
+			task.wait(PREVIEW_STEP)
 		end
-	end)
+		task.wait(PREVIEW_TAIL)
+		for _, s in played do
+			previewTrove:Remove(s)
+		end
+	end))
 end
 
 function KeySoundPlayer.SetEnabled(value: boolean)
@@ -154,9 +164,11 @@ function KeySoundPlayer.SetEnabled(value: boolean)
 end
 
 function KeySoundPlayer.PlayKey()
-	if not enabled or #keyPool == 0 then
+	local now = os.clock()
+	if not enabled or #keyPool == 0 or now - lastKeyAt < MIN_KEY_GAP then
 		return
 	end
+	lastKeyAt = now
 	keyIndex = keyIndex % #keyPool + 1
 	fire(keyPool[keyIndex], randomSpeed())
 end
@@ -184,6 +196,7 @@ end
 
 function KeySoundPlayer.Destroy()
 	clear()
+	previewTrove:Clean()
 	currentPack = nil
 end
 
