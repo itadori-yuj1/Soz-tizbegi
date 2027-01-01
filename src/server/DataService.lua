@@ -47,10 +47,11 @@ local function defaultData()
 		cash = 0, -- виртуальные доллары, существуют только внутри игры
 		owned = { [KeySoundsConfig.DEFAULT_ID] = true },
 		equipped = KeySoundsConfig.DEFAULT_ID,
-		-- игра против бота
-		points = 0,
+		-- серия побед: только партии с людьми (recordMatch)
 		streak = 0, -- побед подряд
 		bestStreak = 0,
+		-- игра против бота
+		points = 0,
 		botDay = 0, -- сутки UTC, к которым относится botCoins
 		botCoins = 0, -- долларов получено с ботов за эти сутки (имя поля прежнее)
 		-- статистика для окна «Профиль»: все засчитанные партии, с людьми и с ботом
@@ -361,16 +362,23 @@ local function addMatch(data, won, words)
 	data.words += words or 0
 end
 
--- Засчитанная партия за столом с людьми: только статистика, доллары начисляет grantCash
+-- Засчитанная партия за столом с людьми: статистика и серия побед, доллары начисляет grantCash.
+-- won: true — победа, серия +1; false — поражение или выход, серия 0; nil — ничья, серия прежняя
 function DataService.recordMatch(player, won, words)
 	local entry = profiles[player]
-	if entry then
-		addMatch(entry.data, won, words)
-		sync(player)
+	if not entry then
+		return
 	end
+	local data = entry.data
+	addMatch(data, won, words)
+	if won ~= nil then
+		data.streak = won and data.streak + 1 or 0
+		data.bestStreak = math.max(data.bestStreak, data.streak)
+	end
+	sync(player)
 end
 
--- Итог партии с ботом. result = { won, words, points, cash, cashPerDay }, числа считает сервер.
+-- Итог партии с ботом: серию побед она не меняет. result = { won, words, points, cash, cashPerDay }, числа считает сервер.
 -- Возвращает, что начислено на самом деле (доллары ограничены суточным пределом), или nil без профиля.
 function DataService.recordBotMatch(player, result)
 	local entry = profiles[player]
@@ -387,14 +395,10 @@ function DataService.recordBotMatch(player, result)
 	data.cash += cash
 	data.points += result.points
 	addMatch(data, result.won, result.words)
-	data.streak = result.won and data.streak + 1 or 0
-	data.bestStreak = math.max(data.bestStreak, data.streak)
 	sync(player)
 	return {
 		cash = cash,
 		points = result.points,
-		streak = data.streak,
-		bestStreak = data.bestStreak,
 		capped = cash < result.cash,
 	}
 end

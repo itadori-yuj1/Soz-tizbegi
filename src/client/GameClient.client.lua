@@ -524,6 +524,7 @@ tableState.OnClientEvent:Connect(function(p)
 				{ text = "Лобби", theme = "gray", cb = leave },
 			}
 		else
+			info.streak = lastProfile and lastProfile.streak
 			info.nextIn = p.nextIn -- за столом следующая партия стартует сама
 		end
 		hud:showEnd(info)

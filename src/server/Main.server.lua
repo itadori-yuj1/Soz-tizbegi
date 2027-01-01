@@ -130,13 +130,6 @@ local function botReward(player, level, seat, isWinner, info)
 	})
 end
 
--- Выход из начатой партии с ботом = поражение: иначе серию побед берегли бы кнопкой «Шығу»
-local function forfeit(player, g)
-	if g.bot and g.running and g.acceptedWords >= Config.MIN_WORDS_FOR_RESULT then
-		DataService.recordBotMatch(player, { won = false, points = 0, cash = 0, cashPerDay = 0 })
-	end
-end
-
 joinPractice.OnServerEvent:Connect(function(player, level)
 	if gameOf[player] then
 		return
@@ -161,8 +154,10 @@ joinPractice.OnServerEvent:Connect(function(player, level)
 	}
 	local g = TableGame.new(dict, seats, tableState, rules)
 	g.bot = { name = rules.NAME, level = level }
+	local reward = nil -- итог считается один раз: повторный вызов вернёт то же и ничего не начислит
 	g.rewardFn = function(seat, isWinner, info)
-		return botReward(player, level, seat, isWinner, info)
+		reward = reward or botReward(player, level, seat, isWinner, info)
+		return reward
 	end
 	g.onEnd = function(game_)
 		-- чистим только свою партию: игрок мог уже выйти и начать новую
@@ -189,24 +184,14 @@ joinPractice.OnServerEvent:Connect(function(player, level)
 end)
 
 leaveMatch.OnServerEvent:Connect(function(player)
-	local g = gameOf[player]
-	if g then
-		forfeit(player, g)
-		g:removePlayer(player)
-		gameOf[player] = nil -- сразу: новая тренировка не ждёт конца старой партии
-	end
+	tables:leaveGame(player)
 	if tables:isSeated(player) then
 		tables:unseat(player)
 	end
 end)
 
 Players.PlayerRemoving:Connect(function(player)
-	local g = gameOf[player]
-	if g then
-		forfeit(player, g)
-		g:removePlayer(player)
-		gameOf[player] = nil
-	end
+	tables:leaveGame(player)
 	submitLog[player] = nil
 	stateRequestAt[player] = nil
 end)
