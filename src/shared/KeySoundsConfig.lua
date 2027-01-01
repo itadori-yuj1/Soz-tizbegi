@@ -9,7 +9,7 @@
 export type Pack = {
 	Id: string,
 	Name: string, -- для магазина и инвентаря
-	Price: number, -- в монетах; 0 = бесплатный базовый
+	Price: number, -- в виртуальных долларах; 0 = бесплатный базовый
 	ProductId: number, -- Developer Product для покупки за Robux; 0 = за Robux не продаётся
 	KeySoundId: string, -- обычные буквы
 	BackspaceSoundId: string, -- «Өшіру»: более глухой/низкий звук стабилизатора

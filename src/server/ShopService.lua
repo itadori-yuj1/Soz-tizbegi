@@ -1,5 +1,5 @@
--- Магазин звуковых паков: покупка за монеты, покупка за Robux (Developer Products), выбор пака.
--- Клиент только просит; решения (хватает ли монет, куплен ли пак) принимает сервер.
+-- Магазин звуковых паков: покупка за виртуальные доллары, покупка за Robux (Developer Products), выбор пака.
+-- Клиент только просит; решения (хватает ли долларов, куплен ли пак) принимает сервер.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -32,8 +32,8 @@ function ShopService.init(remotes)
 		if not pack or not KeySoundsConfig.isAvailable(pack) or DataService.owns(player, packId) then
 			return
 		end
-		if currency == "coins" then
-			if pack.Price > 0 and DataService.spendCoins(player, pack.Price) then
+		if currency == "cash" then
+			if pack.Price > 0 and DataService.spendCash(player, pack.Price) then
 				DataService.grantPack(player, packId)
 			end
 		elseif currency == "robux" then

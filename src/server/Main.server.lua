@@ -29,10 +29,10 @@ local tableState = makeRemote("TableState") -- сервер -> клиент
 local submitWord = makeRemote("SubmitWord") -- клиент -> сервер
 local joinPractice = makeRemote("JoinPractice") -- клиент -> сервер
 local leaveMatch = makeRemote("LeaveMatch") -- клиент -> сервер («Шығу»)
-local profileUpdate = makeRemote("ProfileUpdate") -- сервер -> клиент (монеты, паки)
+local profileUpdate = makeRemote("ProfileUpdate") -- сервер -> клиент (доллары, паки)
 local requestProfile = makeRemote("RequestProfile") -- клиент -> сервер
 local requestState = makeRemote("RequestState") -- клиент -> сервер: прислать полный снимок партии
-local buyPack = makeRemote("BuyPack") -- клиент -> сервер (packId, "coins"|"robux")
+local buyPack = makeRemote("BuyPack") -- клиент -> сервер (packId, "cash"|"robux")
 local equipPack = makeRemote("EquipPack") -- клиент -> сервер (packId)
 local pickLetter = makeRemote("PickLetter") -- клиент -> сервер (turnId, letter): первая буква партии
 local useBoost = makeRemote("UseBoost") -- клиент -> сервер (turnId, "hint"|"time"): «Көмек» и «+15 сек»
@@ -118,22 +118,22 @@ end)
 -- Награда за партию с ботом: считается здесь по словам, которые принял сервер
 local function botReward(player, level, seat, isWinner, info)
 	if info.short then
-		return { coins = 0, points = 0 }
+		return { cash = 0, points = 0 }
 	end
 	local cfg = Config.BOT_MATCH
 	return DataService.recordBotMatch(player, {
 		won = isWinner,
 		words = seat.accepted,
 		points = seat.accepted * cfg.POINTS_WORD[level] + (isWinner and cfg.POINTS_WIN[level] or 0),
-		coins = isWinner and cfg.COINS_WIN[level] or 0,
-		coinsPerDay = cfg.COINS_PER_DAY,
+		cash = isWinner and cfg.CASH_WIN[level] or 0,
+		cashPerDay = cfg.CASH_PER_DAY,
 	})
 end
 
 -- Выход из начатой партии с ботом = поражение: иначе серию побед берегли бы кнопкой «Шығу»
 local function forfeit(player, g)
 	if g.bot and g.running and g.acceptedWords >= Config.MIN_WORDS_FOR_RESULT then
-		DataService.recordBotMatch(player, { won = false, points = 0, coins = 0, coinsPerDay = 0 })
+		DataService.recordBotMatch(player, { won = false, points = 0, cash = 0, cashPerDay = 0 })
 	end
 end
 

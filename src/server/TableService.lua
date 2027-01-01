@@ -720,12 +720,12 @@ function TableService:_startGame(tbl)
 		-- seat.player пуст, если игрок вышел из партии досрочно: награды нет.
 		-- Партия не засчитана (info.short, см. Config.MIN_WORDS_FOR_RESULT): никто ничего не получает.
 		if not seat.player or (info and info.short) then
-			return { coins = 0 }
+			return { cash = 0 }
 		end
 		DataService.recordMatch(seat.player, isWinner, seat.accepted)
-		local coins = isWinner and Config.COINS_WIN or Config.COINS_PLAY
-		DataService.grantCoins(seat.player, coins)
-		return { coins = coins }
+		local cash = isWinner and Config.CASH_WIN or Config.CASH_PLAY
+		DataService.grantCash(seat.player, cash)
+		return { cash = cash }
 	end
 	game.nextIn = Config.POST_GAME_DELAY
 	self:_watch(tbl, game)
