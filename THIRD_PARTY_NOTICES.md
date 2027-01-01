@@ -30,6 +30,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Звуки клавиш (Pixabay)
+
+Вырезано по одному щелчку (0,11 с). Самих файлов в репозитории нет, в игре используются их ID из `KeySoundsConfig.lua`.
+
+- Cherry MX Blue: https://pixabay.com/sound-effects/technology-typing-cherry-mx-blue-switches-30614/
+- Cherry MX Brown: https://pixabay.com/sound-effects/technology-typing-cherry-mx-brown-mechanical-keyboard-sound-29307/
+
 ## Trove (RbxUtil)
 
 Источник: https://github.com/Sleitnick/RbxUtil (модуль `modules/trove`, версия 1.8.0, коммит d796d91).

@@ -1,6 +1,7 @@
 --!strict
 -- Каталог звуковых паков клавиатуры (механические свитчи).
 -- ЗАГЛУШКИ: пустая строка "" = звука нет, ничего не ломается. Подставь свои ID: "rbxassetid://123456".
+-- Другой текст вместо "" не пиши: пак появится в магазине и будет молчать (см. isAvailable).
 -- Важно: используй только аудио, которое доступно твоей игре (свои загрузки или явно открытые).
 --
 -- Accept/Reject/Tick необязательные: если пусты, Accept берёт SubmitSoundId,
@@ -43,13 +44,26 @@ KeySoundsConfig.Packs = {
 		Name = "Көк свитч (Clicky)",
 		Price = 150,
 		ProductId = 0, -- TODO: ID Developer Product (создать на create.roblox.com)
-		KeySoundId = "", -- TODO: громкий щелчок
-		BackspaceSoundId = "", -- TODO
-		SubmitSoundId = "", -- TODO
+		KeySoundId = "rbxassetid://136733209561609", -- cherry_blue_click.wav: Cherry MX Blue, 0,11 с
+		BackspaceSoundId = "", -- пусто: тот же щелчок, ниже тоном
+		SubmitSoundId = "", -- пусто: тот же щелчок, выше тоном
 		AcceptSoundId = "",
 		RejectSoundId = "",
 		TickSoundId = "",
 		PitchRange = { 0.95, 1.08 },
+	},
+	{
+		Id = "brown_tactile",
+		Name = "Қоңыр свитч (Brown)",
+		Price = 150,
+		ProductId = 0, -- TODO: ID Developer Product (создать на create.roblox.com)
+		KeySoundId = "rbxassetid://99940319969434", -- cherry_brown_click.wav: Cherry MX Brown, 0,11 с
+		BackspaceSoundId = "", -- пусто: тот же щелчок, ниже тоном
+		SubmitSoundId = "", -- пусто: тот же щелчок, выше тоном
+		AcceptSoundId = "",
+		RejectSoundId = "",
+		TickSoundId = "",
+		PitchRange = { 0.94, 1.05 },
 	},
 	{
 		Id = "thocky_cream",
