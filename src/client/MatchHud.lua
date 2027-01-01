@@ -173,7 +173,7 @@ function MatchHud:showMenu(onPick, onClose)
 	buttonGrid(win, s, 52, buttons)
 end
 
--- info: { won, winner, reward = { cash }, note, nextIn, buttons = { {text, theme, cb} } }
+-- info: { won, winner, reward = { cash }, streak, note, nextIn, buttons = { {text, theme, cb} } }
 function MatchHud:showEnd(info)
 	self:hideOverlay()
 	self._overlayToken += 1
@@ -185,10 +185,11 @@ function MatchHud:showEnd(info)
 			self:_leavePressed()
 		end } }
 
-	-- партия с ботом: ещё очки (за партию и всего) и серия побед. info.total — профиль уже после начисления
+	-- партия с ботом: ещё очки (за партию и всего), info.total — профиль уже после начисления.
+	-- Партия с людьми: ещё серия побед (info.streak)
 	local points = info.reward and info.reward.points
 	local total = info.total or {}
-	local lines = (info.winner and 1 or 0) + 1 + (points and 2 or 0) + (info.nextIn and 1 or 0)
+	local lines = (info.winner and 1 or 0) + 1 + (points and 1 or 0) + (info.streak and 1 or 0) + (info.nextIn and 1 or 0)
 	local s = self:_windowSize()
 	local win = StudKit.window(self._gui, {
 		Name = "EndScreen",
@@ -217,7 +218,9 @@ function MatchHud:showEnd(info)
 	end
 	if points then
 		line(("Ұпай: +%d · барлығы: %d"):format(points, total.points or points), WHITE)
-		line(("Жеңіс сериясы: %d"):format(total.streak or info.reward.streak or 0), WHITE)
+	end
+	if info.streak then
+		line(("Жеңіс сериясы: %d"):format(info.streak), WHITE)
 	end
 	local rewardText = ("Марапат: +$%d"):format(info.reward and info.reward.cash or 0)
 	if info.reward and info.reward.capped then

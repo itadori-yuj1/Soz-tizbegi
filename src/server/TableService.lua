@@ -609,12 +609,8 @@ function TableService:_onSeat(tbl, seat)
 		self.seatedAt[old] = nil
 		old:SetAttribute("TableId", nil)
 		setJumpLocked(humanoidOf(old), false)
-		if tbl.game then
-			tbl.game:removePlayer(old)
-			-- сразу освобождаем: иначе до конца чужой партии нельзя начать тренировку
-			if self.gameOf[old] == tbl.game then
-				self.gameOf[old] = nil
-			end
+		if tbl.game and self.gameOf[old] == tbl.game then
+			self:leaveGame(old)
 		end
 		if tbl.practice == old then
 			self:_endPractice(tbl)
@@ -667,6 +663,26 @@ function TableService:_refresh(tbl)
 end
 
 -- ===== партия =====
+
+-- Игрок уходит из своей партии (с людьми или с ботом): «X», выход из игры, встал со стула.
+-- Выход из начатой партии с людьми = поражение: иначе серию побед берегли бы кнопкой «Шығу».
+function TableService:leaveGame(player)
+	local g = self.gameOf[player]
+	if not g then
+		return
+	end
+	if not g.bot and g.running and g.acceptedWords >= Config.MIN_WORDS_FOR_RESULT then
+		-- исход уже решён, а игрок ещё не выбыл: он победил или ничья, серию не трогаем
+		local decided = g.exhausted or g:_aliveCount() <= 1
+		for _, seat in g.seats do
+			if seat.player == player and not (seat.alive and decided) then
+				DataService.recordMatch(player, false, 0)
+			end
+		end
+	end
+	g:removePlayer(player)
+	self.gameOf[player] = nil -- сразу: новая тренировка не ждёт конца старой партии
+end
 
 -- Обычные правила, но первая буква ждёт, пока клиенты покажут тир
 local TABLE_RULES = setmetatable({ START_DELAY = Config.START_DELAY + Config.TIER_REVEAL }, { __index = Config })
@@ -721,15 +737,19 @@ function TableService:_startGame(tbl)
 	end
 
 	game.center = tbl.center
+	local drawn = {} -- [seat] = true: ничья уже записана (повтор при победе отсекает MatchTiers)
 	game.rewardFn = function(seat, isWinner, info)
 		-- seat.player пуст, если игрок вышел из партии досрочно: награды нет.
 		-- Партия не засчитана (info.short, см. Config.MIN_WORDS_FOR_RESULT): никто ничего не получает.
 		if not seat.player or (info and info.short) then
 			return { cash = 0 }
 		end
-		-- Слова закончились, а в игре осталось несколько человек: победителя нет, долларов тоже
+		-- Слова закончились, а в игре осталось несколько человек: победителя нет, долларов тоже, серия прежняя
 		if game:_aliveCount() ~= 1 then
-			DataService.recordMatch(seat.player, false, seat.accepted)
+			if not drawn[seat] then
+				drawn[seat] = true
+				DataService.recordMatch(seat.player, nil, seat.accepted)
+			end
 			return { cash = 0 }
 		end
 		local cash = MatchTiers.award(matchId, seat.player, isWinner)
