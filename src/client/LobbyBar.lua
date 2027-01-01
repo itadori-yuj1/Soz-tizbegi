@@ -1,11 +1,11 @@
--- Панель лобби: плитки «Дүкен», «Жаттығу» и «Профиль» у левого края и счётчик монет под ними.
+-- Панель лобби: плитки «Дүкен», «Жаттығу» и «Профиль» у левого края и счётчик долларов.
 -- В полосе кнопок Roblox ничего нет: холст начинается под ней.
 -- Левый край холста уже безопасный (CoreUISafeInsets): вырез камеры учтён при любом повороте.
---   ПК: три плитки столбиком у середины экрана (ниже окна чата Roblox), монеты в левом нижнем углу;
+--   ПК: три плитки столбиком у середины экрана (ниже окна чата Roblox), доллары в левом нижнем углу;
 --   телефон и планшет: над джойстиком на три ряда места нет, «Профиль» стоит справа от «Дүкен»,
---   а под ним стрелка. Монеты между плитками и джойстиком;
---   низкое окно на ПК: плитки как на телефоне.
--- Стрелка ToggleButton сворачивает плитки и монеты (CollapsibleCluster) за левый край, сама остаётся у края.
+--   а под ним стрелка. Доллары в самом левом нижнем углу, вровень с плитками;
+--   низкое окно на ПК: плитки как на телефоне, доллары под ними.
+-- Стрелка ToggleButton сворачивает плитки и доллары (CollapsibleCluster) за левый край, сама остаётся у края.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -23,11 +23,15 @@ local LEFT, TOP, BOTTOM = 16, 6, 16
 local TILE_MIN, TILE_MAX = 44, 88
 local TILE_PHONE, TILE_BASE = 64, 64
 local TILE_SHARE = 0.09 -- доля высоты экрана на ПК и планшете, в пределах TILE_BASE..TILE_MAX
-local COIN_MIN, COIN_MAX = 36, 52
-local COIN_SHARE = 0.05 -- доля высоты экрана, как у плиток
-local COIN_ASPECT = 4.2 -- место под иконку и число
-local COIN_GAP = 12 -- между колонкой и монетами
-local STICK_GAP = 12 -- между монетами и джойстиком
+local CASH_MIN, CASH_MAX = 36, 52
+local CASH_SHARE = 0.05 -- доля высоты экрана, как у плиток
+local CASH_ASPECT = 4.2 -- место под иконку и число
+local CASH_GAP = 12 -- между колонкой и долларами
+-- Сенсорный экран: высота счётчика и отступ снизу. До первого касания над углом стоит джойстик Roblox,
+-- просвет под ним 19 px на телефоне и 38 на планшете: на телефоне цифры немного заходят на кольцо,
+-- после касания Roblox его прячет.
+local CASH_PHONE, CASH_TABLET, CASH_LOW = 28, 40, 4
+local STICK_GAP = 12 -- между долларами и джойстиком
 -- Верх джойстика Roblox от нижнего края экрана: телефон и планшет (замерено в эмуляторе)
 local STICK_PHONE, STICK_TABLET = 93, 186
 -- Низ окна чата Roblox от верха холста: доля высоты + постоянная часть (замерено на ПК)
@@ -39,27 +43,28 @@ local OFFSCREEN = 90 -- запас сдвига: холст начинается
 local FOLD = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local TILES_GUARD = 0.4 -- с после стрелки: плитка приезжает под палец, двойной тап не должен её нажать
 
--- Чистый расчёт в px холста: колонка { x, y, tile, gap }, монеты { coinY, coinW, coinH },
+-- Чистый расчёт в px холста: колонка { x, y, tile, gap }, доллары { cashY, cashW, cashH }
+-- (на сенсорном экране вместо cashY отступ снизу cashBottom),
 -- стрелка { toggleX, toggleY, toggleW, toggleH } и сдвиг свёрнутого блока { slide }
 function LobbyBar.measure(m)
 	local h = m.H * m.scale
 	local hasStick = m.compact or m.touch
 	local floor = hasStick and h - (m.compact and STICK_PHONE or STICK_TABLET) - STICK_GAP or h - BOTTOM
 	local gap = m.compact and 8 or 12
-	local coin = m.compact and COIN_MIN or math.clamp(h * COIN_SHARE, COIN_MIN, COIN_MAX)
+	local cash = m.compact and CASH_MIN or math.clamp(h * CASH_SHARE, CASH_MIN, CASH_MAX)
 
 	local tile = m.compact and TILE_PHONE or math.clamp(h * TILE_SHARE, TILE_BASE, TILE_MAX)
-	tile = math.clamp((floor - TOP - coin - COIN_GAP - gap) / 2, TILE_MIN, tile)
+	tile = math.clamp((floor - TOP - cash - CASH_GAP - gap) / 2, TILE_MIN, tile)
 	local chat = h * CHAT_SHARE + CHAT_BASE
-	local grid = hasStick or chat + tile * 3 + gap * 2 + COIN_GAP + coin > floor
+	local grid = hasStick or chat + tile * 3 + gap * 2 + CASH_GAP + cash > floor
 	local column = grid and tile * 2 + gap or tile * 3 + gap * 2
 
 	local y = TOP
 	if not m.compact then
 		y = math.max((h - column) / 2, chat)
-		y = math.max(TOP, math.min(y, floor - coin - COIN_GAP - column))
+		y = math.max(TOP, math.min(y, floor - cash - CASH_GAP - column))
 	end
-	local coinY = hasStick and y + column + COIN_GAP or floor - coin
+	local cashY = hasStick and y + column + CASH_GAP or floor - cash
 	-- стрелка: у столбика напротив середины, в сетке напротив нижнего ряда
 	local toggleMid = grid and y + tile * 1.5 + gap or y + column / 2
 
@@ -70,14 +75,15 @@ function LobbyBar.measure(m)
 		tile = tile * px,
 		gap = gap * px,
 		grid = grid,
-		coinY = coinY * px,
-		coinW = coin * COIN_ASPECT * px,
-		coinH = coin * px,
+		cashY = cashY * px,
+		cashW = cash * CASH_ASPECT * px,
+		cashH = (m.touch and (m.compact and CASH_PHONE or CASH_TABLET) or cash) * px,
+		cashBottom = CASH_LOW * px,
 		toggleX = (LEFT + tile + TOGGLE_GAP) * px,
 		toggleY = math.max((toggleMid - TOGGLE_H / 2) * px, BANNER_BOTTOM),
 		toggleW = TOGGLE_W * px,
 		toggleH = TOGGLE_H * px,
-		slide = (LEFT + math.max(grid and tile * 2 + gap or tile, coin * COIN_ASPECT) + OFFSCREEN) * px,
+		slide = (LEFT + math.max(grid and tile * 2 + gap or tile, cash * CASH_ASPECT) + OFFSCREEN) * px,
 	}
 end
 
@@ -148,7 +154,7 @@ function LobbyBar.new(canvas, callbacks)
 		Icon = StudKit.ICONS.player,
 		OnActivated = guarded(callbacks.onProfile),
 	})
-	self._coins, self._count = StudKit.coinCounter(cluster, {})
+	self._cash, self._count = StudKit.cashCounter(cluster, {})
 
 	self._toggleSlot = make("Frame", { Name = "ToggleSlot", BackgroundTransparency = 1, ZIndex = 2 }, root)
 	_, self._arrow = StudKit.arrowButton(self._toggleSlot, {
@@ -236,7 +242,14 @@ function LobbyBar:layout(m)
 	if r.grid then
 		self._profileSlot.Position = UDim2.fromOffset(step, 0)
 	end
-	StudKit.place(self._coins, r.x, r.coinY, r.coinW, r.coinH)
+	if m.touch then
+		-- место под доллары в колонке остаётся пустым, поэтому плитки не сдвигаются
+		self._cash.AnchorPoint = Vector2.new(0, 1)
+		self._cash.Position = UDim2.new(0, r.x, 1, -r.cashBottom)
+		self._cash.Size = UDim2.fromOffset(r.cashW, r.cashH)
+	else
+		StudKit.place(self._cash, r.x, r.cashY, r.cashW, r.cashH)
+	end
 	self._toggleSlot.Size = UDim2.fromOffset(r.toggleW, r.toggleH)
 	self:_snap()
 end
@@ -250,8 +263,8 @@ function LobbyBar:topRight()
 	return r.x + r.tile * 2 + r.gap + 4 -- 4: обводка
 end
 
-function LobbyBar:setCoins(coins)
-	self._count.Text = ("%d"):format(coins)
+function LobbyBar:setCash(cash)
+	self._count.Text = ("%d"):format(cash)
 end
 
 -- Счётчик на плитке: name = "shop" | "practice", n = nil или 0 прячет его

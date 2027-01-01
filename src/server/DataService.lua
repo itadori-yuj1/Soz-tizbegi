@@ -1,4 +1,4 @@
--- Профиль игрока: монеты, купленные звуковые паки, выбранный пак. Хранится в DataStore
+-- Профиль игрока: виртуальные доллары (cash), купленные звуковые паки, выбранный пак. Хранится в DataStore
 -- с блокировкой сессии (session locking): профиль «принадлежит» одному серверу за раз.
 --
 -- Как работает блокировка:
@@ -44,7 +44,7 @@ local syncHandler = nil
 
 local function defaultData()
 	return {
-		coins = 0,
+		cash = 0, -- виртуальные доллары, существуют только внутри игры
 		owned = { [KeySoundsConfig.DEFAULT_ID] = true },
 		equipped = KeySoundsConfig.DEFAULT_ID,
 		-- игра против бота
@@ -52,7 +52,7 @@ local function defaultData()
 		streak = 0, -- побед подряд
 		bestStreak = 0,
 		botDay = 0, -- сутки UTC, к которым относится botCoins
-		botCoins = 0, -- монет получено с ботов за эти сутки
+		botCoins = 0, -- долларов получено с ботов за эти сутки (имя поля прежнее)
 		-- статистика для окна «Профиль»: все засчитанные партии, с людьми и с ботом
 		wins = 0,
 		words = 0, -- принятых слов
@@ -78,7 +78,7 @@ function DataService.snapshot(player)
 	end
 	countTime(entry)
 	return {
-		coins = entry.data.coins,
+		cash = entry.data.cash,
 		owned = table.clone(entry.data.owned),
 		equipped = entry.data.equipped,
 		points = entry.data.points,
@@ -123,7 +123,9 @@ local function applyExisting(data, saved)
 	if type(saved) ~= "table" then
 		return
 	end
-	data.coins = math.max(0, math.floor(tonumber(saved.coins) or 0))
+	-- До перехода на доллары баланс лежал в coins: 1 монета = $1. Если cash уже есть, coins не читаем,
+	-- поэтому повторная загрузка ничего не прибавляет.
+	data.cash = math.max(0, math.floor(tonumber(saved.cash) or tonumber(saved.coins) or 0))
 	-- в старых профилях этих полей нет: остаются нули
 	for _, field in { "points", "streak", "bestStreak", "botDay", "botCoins", "wins", "words", "playTime" } do
 		data[field] = math.max(0, math.floor(tonumber(saved[field]) or 0))
@@ -311,6 +313,8 @@ function writeProfile(player, entry, release)
 			end
 			lostLock = false
 			local new = table.clone(entry.data)
+			-- Копия для серверов со старым кодом: они знают только coins и при сохранении стирают cash
+			new.coins = new.cash
 			if not release then
 				new.lock = { jobId = game.JobId, time = os.time() }
 			end
@@ -343,12 +347,12 @@ function DataService.owns(player, packId)
 	return entry ~= nil and entry.data.owned[packId] == true
 end
 
-function DataService.grantCoins(player, amount)
+function DataService.grantCash(player, amount)
 	local entry = profiles[player]
 	if not entry or amount <= 0 then
 		return
 	end
-	entry.data.coins += math.floor(amount)
+	entry.data.cash += math.floor(amount)
 	sync(player)
 end
 
@@ -357,7 +361,7 @@ local function addMatch(data, won, words)
 	data.words += words or 0
 end
 
--- Засчитанная партия за столом с людьми: только статистика, монеты начисляет grantCoins
+-- Засчитанная партия за столом с людьми: только статистика, доллары начисляет grantCash
 function DataService.recordMatch(player, won, words)
 	local entry = profiles[player]
 	if entry then
@@ -366,8 +370,8 @@ function DataService.recordMatch(player, won, words)
 	end
 end
 
--- Итог партии с ботом. result = { won, words, points, coins, coinsPerDay }, числа считает сервер.
--- Возвращает, что начислено на самом деле (монеты ограничены суточным пределом), или nil без профиля.
+-- Итог партии с ботом. result = { won, words, points, cash, cashPerDay }, числа считает сервер.
+-- Возвращает, что начислено на самом деле (доллары ограничены суточным пределом), или nil без профиля.
 function DataService.recordBotMatch(player, result)
 	local entry = profiles[player]
 	if not entry then
@@ -378,29 +382,29 @@ function DataService.recordBotMatch(player, result)
 	if data.botDay ~= day then
 		data.botDay, data.botCoins = day, 0
 	end
-	local coins = math.clamp(result.coins, 0, math.max(0, result.coinsPerDay - data.botCoins))
-	data.botCoins += coins
-	data.coins += coins
+	local cash = math.clamp(result.cash, 0, math.max(0, result.cashPerDay - data.botCoins))
+	data.botCoins += cash
+	data.cash += cash
 	data.points += result.points
 	addMatch(data, result.won, result.words)
 	data.streak = result.won and data.streak + 1 or 0
 	data.bestStreak = math.max(data.bestStreak, data.streak)
 	sync(player)
 	return {
-		coins = coins,
+		cash = cash,
 		points = result.points,
 		streak = data.streak,
 		bestStreak = data.bestStreak,
-		capped = coins < result.coins,
+		capped = cash < result.cash,
 	}
 end
 
-function DataService.spendCoins(player, amount)
+function DataService.spendCash(player, amount)
 	local entry = profiles[player]
-	if not entry or amount < 0 or entry.data.coins < amount then
+	if not entry or amount < 0 or entry.data.cash < amount then
 		return false
 	end
-	entry.data.coins -= amount
+	entry.data.cash -= amount
 	sync(player)
 	return true
 end

@@ -173,7 +173,7 @@ function MatchHud:showMenu(onPick, onClose)
 	buttonGrid(win, s, 52, buttons)
 end
 
--- info: { won, winner, reward = { coins }, note, nextIn, buttons = { {text, theme, cb} } }
+-- info: { won, winner, reward = { cash }, note, nextIn, buttons = { {text, theme, cb} } }
 function MatchHud:showEnd(info)
 	self:hideOverlay()
 	self._overlayToken += 1
@@ -219,11 +219,7 @@ function MatchHud:showEnd(info)
 		line(("Ұпай: +%d · барлығы: %d"):format(points, total.points or points), WHITE)
 		line(("Жеңіс сериясы: %d"):format(total.streak or info.reward.streak or 0), WHITE)
 	end
-	local coins = info.reward and info.reward.coins or 0
-	local rewardText = ("Марапат: +%d"):format(coins)
-	if points then
-		rewardText ..= " монета"
-	end
+	local rewardText = ("Марапат: +$%d"):format(info.reward and info.reward.cash or 0)
 	if info.reward and info.reward.capped then
 		rewardText ..= " · күндік шек"
 	end

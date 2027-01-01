@@ -1,5 +1,5 @@
 -- Магазин звуковых паков (окно): список паков с кнопками
--- «Тыңдау» (прослушать), «N мон.» (купить за монеты), R$ (за Robux), «Таңдау» (выбрать).
+-- «Тыңдау» (прослушать), «$N» (купить за виртуальные доллары), R$ (за Robux), «Таңдау» (выбрать).
 -- Узкое окно: в карточке название сверху, кнопки под ним. Телефон горизонтально и ПК: всё в одну строку.
 -- Сам ничего не покупает: вызывает колбэки, а решения принимает сервер.
 
@@ -17,9 +17,9 @@ local PAD = 12 -- отступ внутри окна и карточки
 local BUTTON_H, BUTTON_GAP = 46, 8
 local MAX_BUTTON_W = 132
 
--- callbacks: { buyCoins(id), buyRobux(id), equip(id), preview(id) }
+-- callbacks: { buyCash(id), buyRobux(id), equip(id), preview(id) }
 function ShopUi.new(canvas, callbacks)
-	return setmetatable({ _canvas = canvas, _cb = callbacks, _profile = nil, _metrics = nil, _window = nil, _list = nil, _coins = nil }, ShopUi)
+	return setmetatable({ _canvas = canvas, _cb = callbacks, _profile = nil, _metrics = nil, _window = nil, _list = nil, _cash = nil }, ShopUi)
 end
 
 function ShopUi:setProfile(profile)
@@ -36,7 +36,7 @@ end
 function ShopUi:close()
 	if self._window then
 		self._window.root:Destroy()
-		self._window, self._list, self._coins = nil, nil, nil
+		self._window, self._list, self._cash = nil, nil, nil
 	end
 end
 
@@ -73,9 +73,9 @@ function ShopUi:open()
 		Position = UDim2.fromOffset(PAD, 18),
 		Size = UDim2.fromOffset(win.W - PAD * 3 - 124, 24),
 	})
-	local pill, count = StudKit.coinPill(win.body, {})
+	local pill, count = StudKit.cashPill(win.body, {})
 	StudKit.place(pill, win.W - PAD - 124, 10, 124, 40)
-	self._coins = count
+	self._cash = count
 
 	self._list = make("ScrollingFrame", {
 		Name = "List",
@@ -110,7 +110,7 @@ function ShopUi:_render()
 		end
 	end
 	local profile = self._profile
-	self._coins.Text = profile and ("%d"):format(profile.coins) or "..." -- «...» пока профиль грузится
+	self._cash.Text = profile and ("%d"):format(profile.cash) or "..." -- «...» пока профиль грузится
 
 	local portrait = self._metrics.portrait
 	local cardW = self._window.W - PAD * 2 - 13
@@ -132,9 +132,9 @@ function ShopUi:_render()
 				self._cb.equip(pack.Id)
 			end })
 		else
-			local canAfford = profile ~= nil and profile.coins >= pack.Price
-			table.insert(buttons, { ("%d мон."):format(pack.Price), canAfford and "yellow" or "gray", function()
-				self._cb.buyCoins(pack.Id)
+			local canAfford = profile ~= nil and profile.cash >= pack.Price
+			table.insert(buttons, { ("$%d"):format(pack.Price), canAfford and "yellow" or "gray", function()
+				self._cb.buyCash(pack.Id)
 			end })
 			if pack.ProductId > 0 then
 				table.insert(buttons, { "R$", "green", function()

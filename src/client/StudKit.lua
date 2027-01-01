@@ -21,10 +21,14 @@ local WHITE = Color3.new(1, 1, 1)
 
 StudKit.FONT = Font.new("rbxasset://fonts/families/Arimo.json", Enum.FontWeight.Bold)
 
+-- Иконка виртуальных долларов, одна на весь интерфейс: Currency/Cash/Green Cash 1st Outline.
+-- Рядом с ней пишется только число; знак $ ставится там, где иконки нет («$150», «+$10»).
+StudKit.CURRENCY_ICON_ID = "rbxassetid://88694661500877"
+
 -- ID из src/CheckUIIcons.luau. Картинки только украшают: если какая-то не загрузится, подписи и фон остаются.
 -- Текстуры «стадов» из оригинала (140544932962041) здесь нет: чужим играм она не отдаётся.
 StudKit.ICONS = {
-	coin = "rbxassetid://81781760189273", -- Currency/Coin/Golden Coin 1st Outline
+	cash = StudKit.CURRENCY_ICON_ID,
 	cart = "rbxassetid://118530114512540", -- Main/Shopping Cart/Red Shopping Cart 1st Outline
 	practice = "rbxassetid://102422093979712", -- Item/Target/Target 1st Outline
 	heart = "rbxassetid://123551223225225", -- Heart/Heart 1st Outline
@@ -517,7 +521,7 @@ end
 
 -- ===== панели =====
 
--- Тёмная утопленная плашка (монеты, таймер, поле слова, карточки)
+-- Тёмная утопленная плашка (доллары, таймер, поле слова, карточки)
 function StudKit.inset(parent, props)
 	local f = make("Frame", {
 		Name = props.Name or "Inset",
@@ -540,30 +544,19 @@ function StudKit.inset(parent, props)
 	return f
 end
 
--- Плашка с монетами: сначала нарисованная монета, поверх неё иконка из набора.
--- Возвращает рамку и подпись с числом.
-function StudKit.coinPill(parent, props)
-	local pill = StudKit.inset(parent, { Name = props.Name or "Coins", ZIndex = props.ZIndex })
-	local coin = make("Frame", {
-		Name = "Coin",
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 10, 0.5, 0),
-		Size = UDim2.fromOffset(22, 22),
-		BackgroundColor3 = StudKit.COLORS.gold,
-		BorderSizePixel = 0,
-		ZIndex = 2,
-	}, pill)
-	make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, coin)
-	StudKit.stroke(coin, RGB(150, 90, 0), 2)
+-- Плашка с долларами: иконка и число. Возвращает рамку и подпись с числом.
+function StudKit.cashPill(parent, props)
+	local pill = StudKit.inset(parent, { Name = props.Name or "Cash", ZIndex = props.ZIndex })
 	make("ImageLabel", {
 		Name = "Icon",
 		BackgroundTransparency = 1,
-		Image = StudKit.ICONS.coin,
+		Image = StudKit.CURRENCY_ICON_ID,
 		ScaleType = Enum.ScaleType.Fit,
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 5, 0.5, 0),
 		Size = UDim2.fromOffset(32, 32),
-	}, coin)
+		ZIndex = 2,
+	}, pill)
 	local count = StudKit.text(pill, {
 		Name = "Count",
 		Text = props.Text or "0",
@@ -578,9 +571,9 @@ function StudKit.coinPill(parent, props)
 	return pill, count
 end
 
--- Счётчик монет без плашки: крупная иконка и число с обводкой, размер задаёт рамка
-function StudKit.coinCounter(parent, props)
-	local root = make("Frame", { Name = props.Name or "Coins", BackgroundTransparency = 1, ZIndex = props.ZIndex or 1 }, parent)
+-- Счётчик долларов без плашки: крупная иконка и число с обводкой, размер задаёт рамка
+function StudKit.cashCounter(parent, props)
+	local root = make("Frame", { Name = props.Name or "Cash", BackgroundTransparency = 1, ZIndex = props.ZIndex or 1 }, parent)
 	make("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
@@ -590,7 +583,7 @@ function StudKit.coinCounter(parent, props)
 	local icon = make("ImageLabel", {
 		Name = "Icon",
 		BackgroundTransparency = 1,
-		Image = StudKit.ICONS.coin,
+		Image = StudKit.CURRENCY_ICON_ID,
 		ScaleType = Enum.ScaleType.Fit,
 		Size = UDim2.fromScale(1, 1),
 		LayoutOrder = 1,

@@ -174,8 +174,8 @@ end
 
 -- Магазин: клиент только просит, сервер решает
 shop = ShopUi.new(screen.canvas, {
-	buyCoins = function(id)
-		buyPack:FireServer(id, "coins")
+	buyCash = function(id)
+		buyPack:FireServer(id, "cash")
 	end,
 	buyRobux = function(id)
 		buyPack:FireServer(id, "robux")
@@ -207,7 +207,7 @@ profileUpdate.OnClientEvent:Connect(function(profile)
 	shop:setProfile(profile)
 	profileUi:setProfile(profile)
 	KeySoundPlayer.SetPack(profile.equipped)
-	lobbyBar:setCoins(profile.coins)
+	lobbyBar:setCash(profile.cash)
 end)
 
 local function backToLobby()
@@ -523,4 +523,4 @@ tableState.OnClientEvent:Connect(function(p)
 end)
 
 refreshLobbyUi()
-requestProfile:FireServer() -- получить монеты и выбранный пак
+requestProfile:FireServer() -- получить баланс и выбранный пак

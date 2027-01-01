@@ -8,8 +8,8 @@
 - `src/server/BotAI.lua`: уровни бота (задержка + шанс не успеть)
 - `src/server/TableGame.lua`: партия: ходы, таймер, жизни, победа
 - `src/server/TableService.lua`: лобби: подключает столы из `Workspace.Lobby` (теги `LobbyTable`, `SeatSlot`), отсчёт и запуск партии
-- `src/server/DataService.lua`: профиль (монеты, купленные паки, выбранный пак) в DataStore
-- `src/server/ShopService.lua`: покупка пака за монеты / Robux (Developer Products), выбор пака
+- `src/server/DataService.lua`: профиль (виртуальные доллары, купленные паки, выбранный пак) в DataStore
+- `src/server/ShopService.lua`: покупка пака за виртуальные доллары / Robux (Developer Products), выбор пака
 - `src/server/Main.server.lua`: Remotes, режим тренировки
 - `src/data/Words.lua`: словарь (1159 слов, объединены из двух ваших файлов)
 - `src/client/Keyboard.lua`: экранная казахская клавиатура
@@ -43,7 +43,7 @@
 
 - Для сохранения в Studio: Game Settings -> Security -> «Enable Studio Access to API Services». Без этого профиль живёт только в памяти.
 - Покупка за Robux: создай Developer Product на каждый платный пак (Creator Hub -> Monetization) и впиши ID в `ProductId` в `KeySoundsConfig.lua`. `0` = за Robux не продаётся.
-- Награды: `COINS_WIN` / `COINS_PLAY` в `Config.lua`. За партию с ботом: `BOT_MATCH` там же (очки, серия и до 20 монет в сутки).
+- Награды: `CASH_WIN` / `CASH_PLAY` в `Config.lua`. За партию с ботом: `BOT_MATCH` там же (очки, серия и до $20 в сутки).
 - Блокировка сессий (DataService): лок на сервер с обновлением при автосохранении (90 с) и перехватом протухшего лока (240 с), чтобы после падения сервера вход не блокировался надолго. Проверить можно только с двумя серверами (Studio этого не покажет).
 
 ## Дальше
