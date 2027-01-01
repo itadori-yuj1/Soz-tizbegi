@@ -198,7 +198,9 @@ ProfileViewer.start({
 		return mode == nil and not inGame and not shop:isOpen() and not profileUi:isOpen()
 	end,
 })
-TableBubble.start(player.PlayerGui, { bubble = remotes:WaitForChild("TableBubble"), typing = remotes:WaitForChild("Typing") })
+TableBubble.start({ bubble = remotes:WaitForChild("TableBubble"), typing = remotes:WaitForChild("Typing") }, function(p)
+	duel:onRival(p) -- за своим столом ход рисует только экран партии
+end)
 
 profileUpdate.OnClientEvent:Connect(function(profile)
 	lastProfile = profile
@@ -271,7 +273,6 @@ screen.onLayout(function(m)
 	shop:layout(m)
 	profileUi:layout(m)
 	ProfileViewer.layout(m)
-	TableBubble.layout(m)
 	local keyboardTop = keyboard:layout(m) -- поле ввода отсчитывается от верха клавиатуры
 	hud:layout(m)
 	duel:layout(m, keyboardTop)

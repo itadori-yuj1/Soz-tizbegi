@@ -1,9 +1,9 @@
 -- Бабл хода над столом. Сервер (TableBubbles) рассылает всем: чей ход, сколько букв набрано,
--- какое слово отправлено и принято ли оно. Здесь только показ:
---   * в лобби бабл стоит над табличкой стола, внутри неё же: размер, сдвиг от края экрана,
+-- какое слово отправлено и принято ли оно. Здесь только показ для тех, кто в лобби:
+--   * бабл стоит над табличкой стола, внутри неё же: размер, сдвиг от края экрана,
 --     скрытие за ближним столом и стриминг считает TableSigns;
---   * за своим столом таблички скрыты, поэтому бабл стоит сбоку от головы того, чей ход:
---     лицо, имена и верхний ряд остаются открытыми. В свой ход его нет: слово и так в поле ввода;
+--   * в партии баблов нет ни одного: ход уже показывает DuelHud. События своего стола уходят ему
+--     (onOwn), второй раз то же состояние не рисуется;
 --   * слово держится Config.BUBBLE_WORD_TIME / BUBBLE_ERROR_TIME и плавно исчезает. Если следующий
 --     ход начался раньше, «...» появится, когда слово отвисит своё.
 
@@ -31,22 +31,15 @@ local TILE_MAX = 0.86 -- высота плитки в долях высоты б
 local GAP = 1.08 -- шаг плиток
 local TILT = 4 -- плитки чуть наклонены через одну, градусы
 
--- Бабл у головы за своим столом, px холста. На ПК крупнее: там и голова больше
-local OWN_W, OWN_H = 250, 44
-local OWN_WIDE = 1.5
-local OWN_SIDE = 1.5 -- от центра головы, стады
-
 local player = Players.LocalPlayer
-local playerGui = nil
-local scale = 1
 local inMatch = false
-local tables = {} -- [id] = { last, holdUntil, view, host, hold = Trove }
+local onOwn = nil -- function(p): событие своего стола во время партии
+local tables = {} -- [id] = { last, holdUntil, view, hold = Trove }
 
 -- ===== рисунок =====
 
--- Бабл внутри parent с пропорцией aspect (ширина / высота). Размеры в долях: parent растёт и сжимается.
--- align: 0 — от левого края, 0.5 — по центру
-function TableBubble.view(parent, aspect, align)
+-- Бабл внутри parent с пропорцией aspect (ширина / высота). Размеры в долях: parent растёт и сжимается
+function TableBubble.view(parent, aspect)
 	local trove = Trove.new()
 	local root = trove:Add(make("Frame", { Name = "Bubble", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, parent))
 	local stage = trove:Extend() -- то, что показано сейчас
@@ -60,8 +53,8 @@ function TableBubble.view(parent, aspect, align)
 		local g = stage:Add(make("Frame", {
 			Name = "Group",
 			BackgroundTransparency = 1,
-			AnchorPoint = Vector2.new(align, 0.5),
-			Position = UDim2.fromScale(align, 0.5),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
 			Size = UDim2.fromScale(w / aspect, 1),
 		}, root))
 		local pop = make("UIScale", { Name = "Pop", Scale = 0.7 }, g)
@@ -173,66 +166,21 @@ end
 
 -- ===== место =====
 
--- Голова того, чей ход: игрок по UserId, иначе ближайший к нам бот
-local function headOf(who)
-	if who then
-		local p = Players:GetPlayerByUserId(who)
-		return p and p.Character and p.Character:FindFirstChild("Head")
-	end
-	local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	local folder = workspace:FindFirstChild("SozBots")
-	local best, bestDistance = nil, 20
-	for _, model in me and folder and folder:GetChildren() or {} do
-		local head = model:FindFirstChild("Head")
-		local distance = head and (head.Position - me.Position).Magnitude
-		if distance and distance < bestDistance then
-			best, bestDistance = head, distance
-		end
-	end
-	return best
-end
-
 local function dropView(t)
 	if t.view then
 		t.view.destroy()
 		t.view = nil
 	end
-	if t.gui then
-		t.gui:Destroy()
-		t.gui = nil
-	end
 end
 
--- Где сейчас рисовать бабл этого стола. nil — нигде: своя очередь ходить, чужая партия или стол не догружен
+-- Бабл над табличкой стола. nil — стол не догружен или идёт своя партия: её ход показывает DuelHud
 local function viewFor(id, t)
-	if inMatch then
-		local head = player:GetAttribute("TableId") == id and t.last.who ~= player.UserId and headOf(t.last.who)
-		if not head then
-			dropView(t)
-			return nil
-		end
-		if not t.gui then
-			dropView(t)
-			t.gui = make("BillboardGui", {
-				Name = "TableBubble",
-				ResetOnSpawn = false,
-				AlwaysOnTop = true,
-				LightInfluence = 0,
-				Size = UDim2.fromOffset(OWN_W * scale, OWN_H * scale),
-				StudsOffset = Vector3.new(OWN_SIDE, 0.4, 0),
-				SizeOffset = Vector2.new(0.5, 0),
-			}, playerGui)
-			t.view = TableBubble.view(t.gui, OWN_W / OWN_H, 0)
-		end
-		t.gui.Adornee = head
-		return t.view
-	end
-	if t.gui or t.view and not t.view.alive() then
+	if inMatch or t.view and not t.view.alive() then
 		dropView(t)
 	end
-	if not t.view then
+	if not t.view and not inMatch then
 		local host, aspect = TableSigns.openBubble(id)
-		t.view = host and TableBubble.view(host, aspect, 0.5)
+		t.view = host and TableBubble.view(host, aspect)
 	end
 	return t.view
 end
@@ -260,6 +208,10 @@ local function apply(p)
 		t.holdUntil = 0
 		dropView(t)
 		TableSigns.closeBubble(id)
+	elseif inMatch then
+		if onOwn and player:GetAttribute("TableId") == id then
+			onOwn(p)
+		end
 	elseif p.state == "pause" then
 		t.hold:Clean()
 		t.holdUntil = 0
@@ -267,16 +219,9 @@ local function apply(p)
 			t.view.fade()
 		end
 	elseif p.state == "typing" then
-		local passed = before and before.who ~= p.who
-		if passed and inMatch then
-			-- за своим столом камера уже ушла к следующему игроку, слово осталось в верхнем ряду HUD
-			-- или было своим и бабла не занимало
-			t.hold:Clean()
-			t.holdUntil = 0
-		end
 		if os.clock() >= t.holdUntil then
-			if passed then
-				dropView(t) -- ход перешёл: бабл переезжает к другому игроку
+			if before and before.who ~= p.who then
+				dropView(t) -- ход перешёл: от прошлого игрока ничего не остаётся
 			end
 			showTyping(id, t)
 		end
@@ -300,25 +245,18 @@ local function apply(p)
 	end
 end
 
--- Партия началась или закончилась: бабл своего стола переезжает к голове соперника и обратно к табличке
+-- Партия началась: все баблы убираются. Закончилась: баблы чужих столов возвращаются
 function TableBubble.setInMatch(value)
 	if inMatch == value then
 		return
 	end
 	inMatch = value
 	for id, t in tables do
+		t.hold:Clean()
+		t.holdUntil = 0
 		dropView(t)
-		if t.last.state == "typing" and os.clock() >= t.holdUntil then
-			showTyping(id, t)
-		end
-	end
-end
-
-function TableBubble.layout(m)
-	scale = m.scale * (m.compact and 1 or OWN_WIDE)
-	for _, t in tables do
-		if t.gui then
-			t.gui.Size = UDim2.fromOffset(OWN_W * scale, OWN_H * scale)
+		if t.last.state == "typing" then
+			showTyping(id, t) -- в партии ничего не рисует
 		end
 	end
 end
@@ -346,9 +284,9 @@ function TableBubble.typed(turnId, n)
 	end)
 end
 
--- remotes: { bubble, typing }
-function TableBubble.start(gui, remotes)
-	playerGui = gui
+-- remotes: { bubble, typing }; ownHandler(p) получает события своего стола, пока идёт партия
+function TableBubble.start(remotes, ownHandler)
+	onOwn = ownHandler
 	typingRemote = remotes.typing
 	remotes.bubble.OnClientEvent:Connect(apply)
 end
