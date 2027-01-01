@@ -19,6 +19,7 @@ local StudKit = require(script.Parent.StudKit)
 local LobbyBar = require(script.Parent.LobbyBar)
 local TableSigns = require(script.Parent.TableSigns)
 local TableBubble = require(script.Parent.TableBubble)
+local TierReveal = require(script.Parent.TierReveal)
 
 local player = Players.LocalPlayer
 local remotes = ReplicatedStorage:WaitForChild("SozRemotes")
@@ -76,6 +77,7 @@ local screen = StudKit.screen(gui)
 local hud = MatchHud.new(screen.canvas) -- баннер, меню и окно результата
 local duel = DuelHud.new(screen.canvas) -- экран партии: и с людьми, и с ботом
 local keyboard = Keyboard.new(screen.canvas) -- ввод показывает HUD партии
+local tierReveal = TierReveal.new(screen.canvas) -- тир партии за столом с людьми
 
 local REJECT_TEXT = {
 	format = "Тек қазақ әріптері",
@@ -222,6 +224,7 @@ local function backToLobby()
 	hud:hideOverlay()
 	hud:setBanner(nil)
 	duel:hide()
+	tierReveal:hide()
 	keyboard:setShown(false)
 	refreshLobbyUi()
 end
@@ -276,6 +279,7 @@ screen.onLayout(function(m)
 	local keyboardTop = keyboard:layout(m) -- поле ввода отсчитывается от верха клавиатуры
 	hud:layout(m)
 	duel:layout(m, keyboardTop)
+	tierReveal:layout(m)
 	if inGame then
 		TableCamera.setCovered(duel:covered())
 	end
@@ -349,6 +353,7 @@ end
 local function duelPick(p)
 	currentTurnId = p.turnId
 	local mine = p.whoId == player.UserId
+	tierReveal:hide()
 	keyboard:setShown(false, true)
 	duel:onPick(p, mine)
 	duelShot(mine and "PlayerTurnCam" or "BotTurnCam", p.whoId)
@@ -416,6 +421,10 @@ tableState.OnClientEvent:Connect(function(p)
 		enterMatch(p)
 		duel:onStart(p)
 		duelShot("SeatCam")
+	elseif p.type == "tier" then
+		if inGame then
+			tierReveal:play(p)
+		end
 	elseif p.type == "state" then
 		if not p.running then
 			return
@@ -493,6 +502,7 @@ tableState.OnClientEvent:Connect(function(p)
 		keyboard:setEnabled(false)
 		keyboard:setShown(false, true)
 		duel:hide()
+		tierReveal:hide()
 		duelShot("EndCam")
 		if mode == "practice" then
 			-- игрок ещё сидит за столом: прыжок и джойстик вернутся вместе с «Лобби»
