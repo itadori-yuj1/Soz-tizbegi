@@ -12,11 +12,13 @@ local DuelHud = require(script.Parent.DuelHud)
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
 local TableCamera = require(script.Parent.TableCamera)
 local ProfileUi = require(script.Parent.ProfileUi)
+local ProfileViewer = require(script.Parent.ProfileViewer)
 local StreakBadges = require(script.Parent.StreakBadges)
 local ShopUi = require(script.Parent.ShopUi)
 local StudKit = require(script.Parent.StudKit)
 local LobbyBar = require(script.Parent.LobbyBar)
 local TableSigns = require(script.Parent.TableSigns)
+local TableBubble = require(script.Parent.TableBubble)
 
 local player = Players.LocalPlayer
 local remotes = ReplicatedStorage:WaitForChild("SozRemotes")
@@ -114,10 +116,13 @@ local function refreshLobbyUi()
 	hud:setBotOffer(waitingAlone and mode == "table" and not inGame)
 	TableSigns.setHidden(inGame or mode == "practice")
 	StreakBadges.setHidden(inGame or mode == "practice")
+	TableBubble.setInMatch(inGame or mode == "practice")
+	ProfileViewer.setEnabled(inLobby) -- за столом кнопки нет: случайное касание не мешает вводу
 end
 
 keyboard.Changed:Connect(function(text)
 	duel:setInput(text)
+	TableBubble.typed(currentTurnId, keyboard:typed()) -- остальным уходит только число букв
 end)
 
 -- «Тазарту»: поле пустое, красная ошибка про старое слово больше не нужна
@@ -185,6 +190,16 @@ shop = ShopUi.new(screen.canvas, {
 
 profileUi = ProfileUi.new(screen.canvas, { id = player.UserId, name = player.Name, displayName = player.DisplayName })
 
+ProfileViewer.start({
+	canvas = screen.canvas,
+	playerGui = player.PlayerGui,
+	remote = remotes:WaitForChild("ViewProfile"),
+	canOpen = function()
+		return mode == nil and not inGame and not shop:isOpen() and not profileUi:isOpen()
+	end,
+})
+TableBubble.start(player.PlayerGui, { bubble = remotes:WaitForChild("TableBubble"), typing = remotes:WaitForChild("Typing") })
+
 profileUpdate.OnClientEvent:Connect(function(profile)
 	lastProfile = profile
 	shop:setProfile(profile)
@@ -223,7 +238,8 @@ end
 
 -- Таблички столов держатся правее блока лобби, развёрнутого или свёрнутого
 local function updateSignsArea()
-	TableSigns.setSafeArea(GuiService:GetGuiInset().Y, gui.AbsolutePosition.X + lobbyBar.right * screen.metrics.scale)
+	local m, left = screen.metrics, gui.AbsolutePosition.X
+	TableSigns.setSafeArea(GuiService:GetGuiInset().Y, left + lobbyBar.right * m.scale, left + m.strip.x * m.scale)
 end
 
 -- Выбор уровня: из лобби («Жаттығу») или прямо за столом («Ботпен ойнау»)
@@ -254,6 +270,8 @@ screen.onLayout(function(m)
 	lobbyBar:layout(m)
 	shop:layout(m)
 	profileUi:layout(m)
+	ProfileViewer.layout(m)
+	TableBubble.layout(m)
 	local keyboardTop = keyboard:layout(m) -- поле ввода отсчитывается от верха клавиатуры
 	hud:layout(m)
 	duel:layout(m, keyboardTop)
@@ -303,6 +321,7 @@ local function enterMatch(p)
 	setMatchChrome(true)
 	shop:close()
 	profileUi:close()
+	ProfileViewer.close()
 	hud:hideOverlay()
 	hud:setBanner(nil)
 	keyboard:setPrefix("")

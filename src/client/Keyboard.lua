@@ -299,6 +299,11 @@ function Keyboard:getText()
 	return self._text
 end
 
+-- Сколько букв набрал сам игрок, без заданной
+function Keyboard:typed()
+	return (utf8.len(self._text) or 0) - (utf8.len(self._prefix) or 0)
+end
+
 -- Заменить набранное целиком (буквы подсказки, они начинаются с буквы хода). Сразу можно править, очищать и отправлять
 function Keyboard:setText(text)
 	self._pending = false

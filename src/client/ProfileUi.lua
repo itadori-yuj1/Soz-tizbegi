@@ -1,6 +1,11 @@
 -- Окно «Профиль»: слева аватар, имя и текущая серия, справа счётчики за всё время.
 -- Все числа приходят с сервера снимком профиля (ProfileUpdate), сам клиент ничего не считает.
+-- Второй режим — просмотр другого игрока (ProfileViewer): синяя шапка «Ойыншы профилі»,
+-- вместо монет и времени в игре — выбранный звук клавиш.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local KeySoundsConfig = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("KeySoundsConfig"))
 local StudKit = require(script.Parent.StudKit)
 
 local ProfileUi = {}
@@ -35,10 +40,53 @@ local ROWS = {
 	{ "coin", "Монета", "coins" },
 	{ "clock", "Ойын уақыты", "playTime", ProfileUi.formatTime },
 }
+local OTHER_ROWS = {
+	ROWS[1],
+	ROWS[2],
+	ROWS[3],
+	ROWS[4],
+	{ "key", "Дыбыс", "equipped", function(id)
+		local pack = KeySoundsConfig.get(id)
+		return pack and pack.Name or "—"
+	end, 0.3 }, -- подпись короткая, значение длинное
+}
 
--- user: { id, name, displayName }
-function ProfileUi.new(canvas, user)
-	return setmetatable({ _canvas = canvas, _user = user, _profile = nil, _metrics = nil, _window = nil, _values = {}, _streak = nil }, ProfileUi)
+-- user: { id, name, displayName }. other = true: окно для просмотра других, игрока задаёт view
+function ProfileUi.new(canvas, user, other)
+	return setmetatable({
+		_canvas = canvas,
+		_user = user,
+		_other = other == true,
+		_rows = other and OTHER_ROWS or ROWS,
+		_profile = nil,
+		_note = nil, -- вместо серии: игрок вышел или профиль не загрузился
+		_metrics = nil,
+		_window = nil,
+		_values = {},
+		_streak = nil,
+	}, ProfileUi)
+end
+
+function ProfileUi:isOpen()
+	return self._window ~= nil
+end
+
+-- Открыть профиль другого игрока. Числа придут позже (setProfile), до этого «...»
+function ProfileUi:view(user)
+	self._user, self._profile, self._note = user, nil, nil
+	self:open()
+end
+
+function ProfileUi:setNote(text)
+	self._note = text
+	self:_render()
+end
+
+-- Игрок вышел из игры: уже показанные числа остаются, меняется только подпись
+function ProfileUi:onLeft(userId)
+	if self._window and self._user.id == userId then
+		self:setNote("Ойыннан шықты")
+	end
 end
 
 function ProfileUi:setProfile(profile)
@@ -62,6 +110,21 @@ function ProfileUi:layout(m)
 end
 
 local function icon(parent, name, x, y, size)
+	if name == "key" then
+		-- клавиша нарисована рамкой: картинки для неё в наборе нет
+		local key = make("Frame", {
+			Name = "Icon",
+			BackgroundColor3 = WHITE,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(x + 2, y + 2),
+			Size = UDim2.fromOffset(size - 4, size - 4),
+		}, parent)
+		StudKit.corner(key, 6)
+		StudKit.gradient(key, StudKit.THEMES.teal.face)
+		StudKit.stroke(key, StudKit.THEMES.teal.edge, 2)
+		StudKit.text(key, { Text = "Ә", Max = 24, Position = UDim2.fromScale(0.15, 0.12), Size = UDim2.fromScale(0.7, 0.76) })
+		return key
+	end
 	return make("ImageLabel", {
 		Name = "Icon",
 		BackgroundTransparency = 1,
@@ -137,8 +200,8 @@ function ProfileUi:open()
 		Name = "Profile",
 		W = math.min(m.W - MARGIN * 2, size.w),
 		H = math.min(m.H - MARGIN * 2, size.h),
-		Title = "Профиль",
-		Theme = "yellow",
+		Title = self._other and "Ойыншы профилі" or "Профиль",
+		Theme = self._other and "blue" or "yellow",
 		ZIndex = 20,
 		OnClose = function()
 			self:close()
@@ -177,8 +240,9 @@ function ProfileUi:open()
 		Size = UDim2.fromOffset(sw, TITLE_H - 4),
 	})
 	local top = sy + TITLE_H
-	local rowH = math.min(ROW_MAX, (ph - top - gap) / #ROWS)
-	for i, row in ROWS do
+	local rows = self._rows
+	local rowH = math.min(ROW_MAX, (ph - top - gap) / #rows)
+	for i, row in rows do
 		local line = make("Frame", {
 			Name = "Row_" .. row[3],
 			BackgroundTransparency = 1,
@@ -187,7 +251,7 @@ function ProfileUi:open()
 		}, panel)
 		local s = rowH - 6
 		icon(line, row[1], 0, 3, s)
-		local split = s + 8 + (sw - s - 8) * 0.52
+		local split = s + 8 + (sw - s - 8) * (row[5] or 0.52)
 		StudKit.text(line, {
 			Name = "Label",
 			Text = row[2],
@@ -212,11 +276,13 @@ function ProfileUi:_render()
 		return
 	end
 	local profile = self._profile
-	for i, row in ROWS do
+	for i, row in self._rows do
 		local value = profile and (profile[row[3]] or 0)
-		self._values[i].Text = not value and "..." or row[4] and row[4](value) or ("%d"):format(value) -- «...» пока профиль грузится
+		-- «...» пока профиль грузится, «—» если уже не загрузится
+		self._values[i].Text = not value and (self._note and "—" or "...") or row[4] and row[4](value) or ("%d"):format(value)
 	end
-	self._streak.Text = ("Серия: %d"):format(profile and profile.streak or 0)
+	self._streak.Text = self._note or ("Серия: %d"):format(profile and profile.streak or 0)
+	self._streak.TextColor3 = self._note and StudKit.COLORS.danger or StudKit.COLORS.gold
 end
 
 return ProfileUi
