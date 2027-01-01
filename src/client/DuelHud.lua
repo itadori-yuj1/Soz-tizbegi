@@ -6,6 +6,8 @@
 -- «Док»: по центру слово плитками и строка ответа, справа «Көмек» и «+15 сек». Левый край свободен.
 --        Первая плитка — заданная буква, стереть её нельзя (это делает Keyboard:setPrefix).
 --        В свой ход док стоит над клавиатурой, в чужой уезжает наверх и открывает сцену.
+-- Ход соперника за столом показывает только этот экран: бабл (TableBubble) виден лишь из лобби.
+--        Из событий бабла сюда приходят число набранных букв и неверное слово (onRival).
 -- Начало партии: ходящий первым выбирает букву из четырёх крупных плиток, под ними таймер.
 -- Размеры в px холста (StudKit.screen). На телефоне верхний ряд стоит в топбаре Roblox (m.strip).
 
@@ -17,6 +19,7 @@ local TweenService = game:GetService("TweenService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Rules = require(Shared:WaitForChild("KazakhRules"))
+local Trove = require(Shared:WaitForChild("Trove"))
 local KeySoundPlayer = require(script.Parent.KeySoundPlayer)
 local StudKit = require(script.Parent.StudKit)
 
@@ -161,7 +164,8 @@ function DuelHud.new(canvas)
 		_who = "", -- чей сейчас ход (для подписей)
 		_boosts = { hint = 0, time = 0 },
 		_statusToken = 0,
-		_wordToken = 0,
+		_stage = Trove.new(), -- всё, что ещё движется в ряду плиток: чистится при каждой смене хода и ответе
+		_rival = nil, -- { id, n }: чей сейчас ход, если не мой (у бота id = nil), и сколько букв набрано
 		_onLeave = nil,
 		_onBoost = nil,
 	}, DuelHud)
@@ -536,42 +540,46 @@ end
 
 -- Слово целиком; reveal: буквы появляются по одной
 function DuelHud:_showWord(word, color, reveal)
-	self._wordToken += 1
-	local token = self._wordToken
+	self._stage:Clean()
 	local cells = wordCells(word)
 	self:_render(cells, nil, color)
 	if not reveal then
 		return
 	end
-	for i = 1, #cells do
+	local n = math.min(#cells, MAX_LETTERS)
+	for i = 1, n do
 		self._tiles[i].scale.Scale = 0
 	end
-	task.spawn(function()
-		for i = 1, #cells do
-			if self._wordToken ~= token then
-				return
-			end
-			TweenService:Create(self._tiles[i].scale, POP, { Scale = 1 }):Play()
+	self._stage:Add(task.spawn(function()
+		for i = 1, n do
+			self._stage:Add(TweenService:Create(self._tiles[i].scale, POP, { Scale = 1 }), "Cancel"):Play()
 			task.wait(LETTER_DELAY)
 		end
-	end)
+	end))
 end
 
--- Пока соперник думает: заданная буква и «...» после неё
-function DuelHud:_showThinking(letter)
-	self._wordToken += 1
-	local token = self._wordToken
-	self:_render({ { text = letter }, { text = "•" }, { text = "•" }, { text = "•" } })
-	task.spawn(function()
-		local step = 0
-		while self._wordToken == token and self.root.Visible do
-			step = step % 3 + 1
-			for i = 1, 3 do
-				self._tiles[i + 1].label.TextTransparency = i <= step and 0 or 0.8
-			end
-			task.wait(0.35)
+-- Пока соперник думает: заданная буква и «...» после неё. Работает в потоке, который держит _stage
+function DuelHud:_think()
+	self:_render({ { text = self._letter }, { text = "•" }, { text = "•" }, { text = "•" } })
+	local step = 0
+	while true do
+		step = step % 3 + 1
+		for i = 1, 3 do
+			self._tiles[i + 1].label.TextTransparency = i <= step and 0 or 0.8
 		end
-	end)
+		task.wait(0.35)
+	end
+end
+
+-- delay: сначала столько секунд остаётся то, что показано сейчас
+function DuelHud:_showThinking(delay)
+	self._stage:Add(delay and task.delay(delay, self._think, self) or task.spawn(self._think, self))
+end
+
+-- Подпись под плитками в ход соперника: имя и, когда буквы уже есть, их число
+function DuelHud:_rivalPrompt()
+	local n = self._rival.n
+	return self._who .. " ойланып жатыр" .. (n > 0 and (" · %d әріп"):format(n) or "")
 end
 
 -- ===== строка ответа =====
@@ -579,6 +587,7 @@ end
 -- hold: через столько секунд вернуть обычную подпись хода
 function DuelHud:_setStatus(text, color, hold)
 	self._statusToken += 1
+	self._held = hold ~= nil -- на экране временная строка
 	local token = self._statusToken
 	self._status.Text = text
 	self._status.TextColor3 = color or WHITE
@@ -752,7 +761,8 @@ end
 -- Первая буква партии: выбирает тот, кто ходит первым, остальные видят его варианты
 function DuelHud:onPick(p, mine)
 	self._mine = false
-	self._wordToken += 1
+	self._rival = nil
+	self._stage:Clean()
 	self._turnTime = p.pickTime
 	self._deadline = p.deadline
 	self._lastTickSecond = nil
@@ -773,6 +783,8 @@ end
 
 function DuelHud:onStart(p)
 	self._mine = false
+	self._rival = nil
+	self._stage:Clean()
 	self:_showPicks(nil)
 	self:_begin(p)
 	self:_setActive(nil)
@@ -784,8 +796,9 @@ function DuelHud:onStart(p)
 end
 
 function DuelHud:onTurn(p, mine)
-	self._wordToken += 1
+	self._stage:Clean()
 	self._mine = mine
+	self._rival = not mine and { id = p.whoId, n = 0 } or nil
 	self:_showPicks(nil)
 	self._letter = p.letter
 	self._typed, self._hint = mine and p.letter or "", nil
@@ -808,8 +821,29 @@ function DuelHud:onTurn(p, mine)
 			self:_setPrompt(("«%s» әрпінен басталатын сөз жаз"):format(letter))
 		end
 	else
-		self:_showThinking(p.letter)
-		self:_setPrompt(self._who .. " ойланып жатыр")
+		self:_showThinking()
+		self:_setPrompt(self:_rivalPrompt())
+	end
+end
+
+-- Событие бабла своего стола (TableBubble): что делает соперник в свой ход.
+-- Здесь только число букв и неверное слово. Принятое слово, тайм-аут и новый ход приходят из TableState.
+function DuelHud:onRival(p)
+	local rival = self._rival
+	if not rival or p.who ~= rival.id then
+		return -- мой ход, ход уже закрыт или событие о другом игроке
+	end
+	if p.state == "typing" then
+		rival.n = p.n or 0
+		self._prompt, self._promptColor = self:_rivalPrompt(), nil
+		if not self._held then
+			self:_setStatus(self._prompt)
+		end
+	elseif p.state == "word" and not p.ok then
+		-- word = nil: буквы не прошли фильтр Roblox, тогда точки по числу букв
+		self:_showWord(p.word or string.rep("•", math.max(p.n or 1, 1)), RED)
+		self:_setStatus("× Қате", RED, Config.BUBBLE_ERROR_TIME)
+		self:_showThinking(Config.BUBBLE_ERROR_TIME)
 	end
 end
 
@@ -821,6 +855,7 @@ function DuelHud:applyState(p, mine)
 		self:onTurn(p, mine)
 	else
 		self._mine = false
+		self._rival = nil
 		self:_showPicks(nil)
 		self:_refreshBoosts()
 		self:_placeDock(false)
@@ -842,12 +877,13 @@ end
 function DuelHud:onWord(word, mine, by)
 	self:_stopTimer()
 	self._typed = ""
+	self._rival = nil
 	if mine then
 		-- ход закрыт, но док остаётся на месте до хода соперника: видно, что слово принято
 		self:_showWord(word, GREEN)
 		self:_setPrompt("✓ ДҰРЫС!", GREEN)
 	else
-		self:_showWord(word, nil, true)
+		self:_showWord(word, GREEN, true)
 		self:_setPrompt(by .. " жауап берді", GOLD)
 	end
 end
@@ -876,7 +912,8 @@ end
 
 function DuelHud:onTimeout(index, lives)
 	self:_stopTimer()
-	self._wordToken += 1
+	self._rival = nil
+	self._stage:Clean()
 	self:_render({})
 	self:_setPrompt("Уақыт бітті", RED)
 	local card = self._cards[self._cardOf[index]]
@@ -921,7 +958,8 @@ function DuelHud:onHint(p)
 end
 
 function DuelHud:hide()
-	self._wordToken += 1
+	self._rival = nil
+	self._stage:Clean()
 	self:_stopTimer()
 	self._mine = false
 	self:_showPicks(nil)
