@@ -22,6 +22,7 @@ local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Co
 local Rules = require(ReplicatedStorage.Shared:WaitForChild("KazakhRules"))
 local TableGame = require(script.Parent.TableGame)
 local DataService = require(script.Parent.DataService)
+local MatchTiers = require(script.Parent.MatchTiers)
 local BotCharacter = require(script.Parent.BotCharacter)
 local TableBubbles = require(script.Parent.TableBubbles)
 
@@ -667,6 +668,9 @@ end
 
 -- ===== партия =====
 
+-- Обычные правила, но первая буква ждёт, пока клиенты покажут тир
+local TABLE_RULES = setmetatable({ START_DELAY = Config.START_DELAY + Config.TIER_REVEAL }, { __index = Config })
+
 -- Ход партии над столом: на табличке буква, в бабле набор и отправленное слово
 function TableService:_watch(tbl, game)
 	local bubble = tbl.bubble
@@ -702,7 +706,8 @@ function TableService:_startGame(tbl)
 		seats[#seats + 1] = { player = p, name = p.DisplayName, lives = Config.LIVES, alive = true }
 	end
 
-	local game = TableGame.new(self.dict, seats, self.remote)
+	local game = TableGame.new(self.dict, seats, self.remote, TABLE_RULES)
+	local matchId, tier = MatchTiers.start(players)
 	tbl.state = "playing"
 	tbl.game = game
 	for _, p in players do
@@ -722,14 +727,21 @@ function TableService:_startGame(tbl)
 		if not seat.player or (info and info.short) then
 			return { cash = 0 }
 		end
-		DataService.recordMatch(seat.player, isWinner, seat.accepted)
-		local cash = isWinner and Config.CASH_WIN or Config.CASH_PLAY
-		DataService.grantCash(seat.player, cash)
-		return { cash = cash }
+		-- Слова закончились, а в игре осталось несколько человек: победителя нет, долларов тоже
+		if game:_aliveCount() ~= 1 then
+			DataService.recordMatch(seat.player, false, seat.accepted)
+			return { cash = 0 }
+		end
+		local cash = MatchTiers.award(matchId, seat.player, isWinner)
+		if cash then
+			DataService.recordMatch(seat.player, isWinner, seat.accepted)
+		end
+		return { cash = cash or 0 }
 	end
 	game.nextIn = Config.POST_GAME_DELAY
 	self:_watch(tbl, game)
 	game.onEnd = function(g)
+		MatchTiers.close(matchId)
 		tbl.bubble:clear()
 		for _, p in players do
 			if self.gameOf[p] == g then
@@ -752,7 +764,8 @@ function TableService:_startGame(tbl)
 	end
 
 	self:_updateSign(tbl)
-	task.spawn(game.runSafe, game)
+	task.spawn(game.runSafe, game) -- событие start уходит сразу, тир после него
+	self:_notify(tbl, { type = "tier", tier = tier.MIN, reward = tier.CASH_WIN, time = Config.TIER_REVEAL })
 end
 
 return TableService
