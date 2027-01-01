@@ -10,6 +10,7 @@ local TableGame = require(script.Parent.TableGame)
 local TableService = require(script.Parent.TableService)
 local DataService = require(script.Parent.DataService)
 local ShopService = require(script.Parent.ShopService)
+local PublicProfile = require(script.Parent.PublicProfile)
 local Bot = require(script.Parent.BotAI)
 
 -- Remotes
@@ -35,6 +36,11 @@ local buyPack = makeRemote("BuyPack") -- клиент -> сервер (packId, "
 local equipPack = makeRemote("EquipPack") -- клиент -> сервер (packId)
 local pickLetter = makeRemote("PickLetter") -- клиент -> сервер (turnId, letter): первая буква партии
 local useBoost = makeRemote("UseBoost") -- клиент -> сервер (turnId, "hint"|"time"): «Көмек» и «+15 сек»
+local typing = makeRemote("Typing") -- клиент -> сервер (turnId, n): сколько букв набрано, без самого слова
+local tableBubble = makeRemote("TableBubble") -- сервер -> все клиенты: бабл хода над столом (TableBubbles)
+local viewProfile = Instance.new("RemoteFunction") -- клиент -> сервер (UserId): публичный профиль другого игрока
+viewProfile.Name = "ViewProfile"
+viewProfile.Parent = remotes
 
 -- Словарь
 local dict = Dictionary.new(ServerStorage:WaitForChild("WordData"))
@@ -42,7 +48,7 @@ print(("[Сөз Тізбегі] слов в словаре: %d"):format(dict.tot
 
 -- Партии
 local gameOf = {} -- [Player] = TableGame (и тренировочные, и за столами)
-local tables = TableService.new(dict, tableState, gameOf)
+local tables = TableService.new(dict, tableState, gameOf, tableBubble)
 
 -- Профиль и магазин (обработчик синхронизации ставим до загрузки профилей)
 ShopService.init({
@@ -52,6 +58,7 @@ ShopService.init({
 	equipPack = equipPack,
 })
 DataService.init()
+PublicProfile.init(viewProfile)
 
 -- Простейший лимит: не больше 6 отправок слова в секунду
 local submitLog = {}
@@ -91,6 +98,13 @@ pickLetter.OnServerEvent:Connect(function(player, turnId, letter)
 	local g = gameOf[player]
 	if g then
 		g:pickLetter(player, turnId, letter)
+	end
+end)
+
+typing.OnServerEvent:Connect(function(player, turnId, n)
+	local g = gameOf[player]
+	if g then
+		g:typing(player, turnId, n)
 	end
 end)
 
@@ -169,6 +183,7 @@ joinPractice.OnServerEvent:Connect(function(player, level)
 	if view then
 		g.center = view.center
 		g.bot.seat = view.botSeat
+		tables:watchPractice(player, g)
 	end
 	task.spawn(g.runSafe, g)
 end)

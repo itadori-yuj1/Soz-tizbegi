@@ -23,11 +23,10 @@ local Rules = require(ReplicatedStorage.Shared:WaitForChild("KazakhRules"))
 local TableGame = require(script.Parent.TableGame)
 local DataService = require(script.Parent.DataService)
 local BotCharacter = require(script.Parent.BotCharacter)
+local TableBubbles = require(script.Parent.TableBubbles)
 
 local TAG_TABLE = "LobbyTable"
 local TAG_SEAT = "SeatSlot"
-local THINKING = { "•··", "·•·", "··•" } -- «думает» на табличке; кадры одной ширины, чтобы буква не прыгала
-local THINKING_STEP = 0.4
 
 -- Куда ставить игрока, который встал со стула (см. exitCFrame)
 local EXIT_DISTANCE = 3.5 -- от стула: дальше спинки и дальше касания Seat
@@ -112,16 +111,22 @@ local function exitCFrame(seat, center, hum, root)
 	return nil
 end
 
-function TableService.new(dict, remote, gameOf)
+function TableService.new(dict, remote, gameOf, bubbleRemote)
 	local self = setmetatable({
 		dict = dict,
 		remote = remote,
+		bubbleRemote = bubbleRemote, -- бабл хода над столом, для всех клиентов
 		gameOf = gameOf, -- общий реестр [Player] = TableGame (его ведёт и Main)
 		seatedAt = {}, -- [Player] = tbl
 		practiceSeat = setmetatable({}, { __mode = "k" }), -- [Player] = стул прошлой тренировки
 		tables = {},
 	}, TableService)
 	self:_build()
+	Players.PlayerAdded:Connect(function(player)
+		for _, tbl in self.tables do
+			tbl.bubble:replay(player)
+		end
+	end)
 	task.spawn(BotCharacter.prepare)
 	return self
 end
@@ -301,6 +306,7 @@ function TableService:holdPractice(player)
 	if not tbl or tbl.practice ~= player then
 		return
 	end
+	tbl.bubble:clear()
 	tbl.token += 1
 	local token = tbl.token
 	task.delay(Config.BOT_MATCH.END_HOLD, function()
@@ -310,7 +316,16 @@ function TableService:holdPractice(player)
 	end)
 end
 
+-- Партия с ботом принадлежит Main, но её ходы видны над этим же столом
+function TableService:watchPractice(player, game)
+	local tbl = self.seatedAt[player]
+	if tbl and tbl.practice == player then
+		self:_watch(tbl, game)
+	end
+end
+
 function TableService:_endPractice(tbl)
+	tbl.bubble:clear()
 	if tbl.bot then
 		tbl.bot:Destroy()
 		tbl.bot = nil
@@ -417,7 +432,7 @@ function TableService:_adoptTable(model)
 	local center = model:GetPivot().Position
 	local gui = model:FindFirstChildWhichIsA("BillboardGui", true)
 	local label = gui and gui:FindFirstChildWhichIsA("TextLabel", true) or makeSign(model, center)
-	self:_register(#self.tables + 1, seats, label, center)
+	self:_register(#self.tables + 1, model, seats, label, center)
 end
 
 function TableService:_buildTable(index, capacity, center, folder)
@@ -459,11 +474,12 @@ function TableService:_buildTable(index, capacity, center, folder)
 		seats[k] = seat
 	end
 
-	self:_register(index, seats, makeSign(model, center), center)
+	self:_register(index, model, seats, makeSign(model, center), center)
 end
 
 -- Общая часть для готовых и сгенерированных столов: состояние стола и подписка на стулья
-function TableService:_register(index, seats, label, center)
+function TableService:_register(index, model, seats, label, center)
+	model:SetAttribute("TableId", index) -- по нему клиент находит табличку стола для бабла
 	local tbl = {
 		index = index,
 		capacity = #seats,
@@ -472,8 +488,9 @@ function TableService:_register(index, seats, label, center)
 		state = "idle", -- idle | countdown | playing
 		token = 0,
 		game = nil,
-		lastWord = nil,
+		letter = nil, -- буква текущего хода
 		label = label,
+		bubble = TableBubbles.new(self.bubbleRemote, index),
 		center = center,
 	}
 	self.tables[index] = tbl
@@ -506,15 +523,12 @@ function TableService:_notify(tbl, payload)
 	end
 end
 
-function TableService:_updateSign(tbl, countdown, word)
-	if word ~= nil then
-		tbl.lastWord = word
-	end
+function TableService:_updateSign(tbl, countdown)
 	local text = ("%d/%d"):format(#self:_seated(tbl), tbl.capacity)
 	if tbl.practice then
 		text = "Жаттығу"
 	elseif tbl.state == "playing" then
-		text ..= "\n" .. (tbl.lastWord or "")
+		text ..= tbl.letter and " · " .. Rules.upper(tbl.letter) or ""
 	elseif countdown then
 		text ..= "\n" .. tostring(countdown)
 	end
@@ -592,6 +606,7 @@ function TableService:_onSeat(tbl, seat)
 	tbl.seatPlayer[seat] = new
 	if old then
 		self.seatedAt[old] = nil
+		old:SetAttribute("TableId", nil)
 		setJumpLocked(humanoidOf(old), false)
 		if tbl.game then
 			tbl.game:removePlayer(old)
@@ -610,6 +625,7 @@ function TableService:_onSeat(tbl, seat)
 	end
 	if new then
 		self.seatedAt[new] = tbl
+		new:SetAttribute("TableId", tbl.index)
 	end
 	self:_refresh(tbl)
 end
@@ -651,6 +667,29 @@ end
 
 -- ===== партия =====
 
+-- Ход партии над столом: на табличке буква, в бабле набор и отправленное слово
+function TableService:_watch(tbl, game)
+	local bubble = tbl.bubble
+	tbl.letter = nil
+	game.onTurn = function(letter, seat)
+		tbl.letter = letter
+		self:_updateSign(tbl)
+		bubble:turn(seat.player)
+	end
+	game.onTyping = function(n)
+		bubble:typing(n)
+	end
+	game.onWord = function(word)
+		bubble:accepted(word)
+	end
+	game.onReject = function(player, word)
+		bubble:rejected(player, word, word ~= nil and self.dict:has(word))
+	end
+	game.onPause = function()
+		bubble:pause()
+	end
+end
+
 function TableService:_startGame(tbl)
 	local players = self:_seated(tbl)
 	if #players < 2 then
@@ -689,26 +728,9 @@ function TableService:_startGame(tbl)
 		return { coins = coins }
 	end
 	game.nextIn = Config.POST_GAME_DELAY
-	-- табличка: в ход — буква и бегущие точки, после ответа — слово до следующего хода
-	local signToken = 0
-	game.onTurn = function(letter)
-		signToken += 1
-		local token = signToken
-		task.spawn(function()
-			local step = 0
-			while signToken == token do
-				self:_updateSign(tbl, nil, Rules.upper(letter) .. " " .. THINKING[step % #THINKING + 1])
-				step += 1
-				task.wait(THINKING_STEP)
-			end
-		end)
-	end
-	game.onWord = function(word)
-		signToken += 1
-		self:_updateSign(tbl, nil, word)
-	end
+	self:_watch(tbl, game)
 	game.onEnd = function(g)
-		signToken += 1
+		tbl.bubble:clear()
 		for _, p in players do
 			if self.gameOf[p] == g then
 				self.gameOf[p] = nil
@@ -717,7 +739,6 @@ function TableService:_startGame(tbl)
 		end
 		tbl.game = nil
 		tbl.state = "idle"
-		tbl.lastWord = nil
 		for _, seat in tbl.seats do
 			seat.Disabled = false
 		end
@@ -730,7 +751,7 @@ function TableService:_startGame(tbl)
 		end)
 	end
 
-	self:_updateSign(tbl, nil, "")
+	self:_updateSign(tbl)
 	task.spawn(game.runSafe, game)
 end
 

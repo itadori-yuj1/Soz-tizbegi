@@ -49,7 +49,10 @@ function TableGame.new(dict, seats, tableStateRemote, rules)
 		exhausted = false,
 		onEnd = nil,
 		onWord = nil,
-		onTurn = nil, -- function(letter): начался ход на эту букву (табличка стола), задаёт TableService
+		onTurn = nil, -- function(letter, seat): начался ход на эту букву (табличка и бабл стола), задаёт TableService
+		onTyping = nil, -- function(n): сколько букв набрал тот, чей ход
+		onReject = nil, -- function(player, word, reason): слово не принято; word = nil, если это не слово
+		onPause = nil, -- function(): ход закончился без слова
 		rewardFn = nil, -- function(seat, isWinner) -> { coins = n }, задаёт TableService
 		center = nil, -- центр стола (для камеры клиента), задаёт TableService
 		bot = nil, -- { name, level, seat = Vector3? }: партия с ботом, задаёт Main
@@ -310,9 +313,22 @@ function TableGame:submit(player, turnId, raw)
 		if reason ~= "format" then
 			seat.turnRejects += 1
 		end
+		safeCall("onReject", self.onReject, player, word, reason)
 		return self:_reject(player, reason)
 	end
 	self:_accept(seat, word, now - self.turnStart)
+end
+
+-- Вызывается из RemoteEvent Typing: сколько букв набрано в свой ход. Само слово клиент не присылает.
+function TableGame:typing(player, turnId, n)
+	local seat = self.current
+	if not self.running or self.turnResult or not seat or seat.player ~= player or turnId ~= self.turnToken then
+		return
+	end
+	if type(n) ~= "number" or n % 1 ~= 0 then
+		return
+	end
+	safeCall("onTyping", self.onTyping, math.clamp(n, 0, Config.MAX_TYPED))
 end
 
 -- Вызывается из RemoteEvent UseBoost. kind: "hint" («Көмек») или "time" («+15 сек»).
@@ -480,7 +496,7 @@ function TableGame:_playTurn(seat)
 		seats = self:_snapshot(),
 	})
 
-	safeCall("onTurn", self.onTurn, self.letter)
+	safeCall("onTurn", self.onTurn, self.letter, seat)
 
 	if seat.bot then
 		self:_scheduleBot(seat, token, turnTime)
@@ -498,6 +514,7 @@ function TableGame:_playTurn(seat)
 		task.wait(self.rules.BETWEEN_TURNS)
 		return
 	end
+	safeCall("onPause", self.onPause)
 	if self.turnResult == "left" then
 		return
 	end
