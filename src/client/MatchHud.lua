@@ -22,6 +22,7 @@ function MatchHud.new(canvas)
 		_canvasW = 390,
 		_bannerTop = nil,
 		_bannerLeft = 0,
+		_bannerRight = 0,
 		_strip = nil,
 	}, MatchHud)
 
@@ -69,14 +70,16 @@ function MatchHud:_placeBanner()
 		StudKit.place(self._bannerFrame, strip.x + strip.w - MARGIN - w, strip.y + (strip.h - 40) / 2, w, 40)
 		return
 	end
-	-- в лобби баннер по центру, но не шире просвета рядом с плитками
-	local w = math.min(self._canvasW - MARGIN * 2, 420, self._canvasW - (self._bannerLeft + MARGIN) * 2)
-	StudKit.place(self._bannerFrame, (self._canvasW - w) / 2, self._bannerTop or TOP, w, 48)
+	-- в лобби баннер по центру, но между плитками слева и справа
+	local left, right = self._bannerLeft + MARGIN, self._canvasW - self._bannerRight - MARGIN
+	local w = math.min(right - left, 420)
+	local x = math.max(math.min((self._canvasW - w) / 2, right - w), left)
+	StudKit.place(self._bannerFrame, x, self._bannerTop or TOP, w, 48)
 end
 
--- В лобби баннер опускается под полосу кнопок Roblox. left: правый край плиток, если они на той же высоте
-function MatchHud:setBannerTop(y, left)
-	self._bannerLeft = left or 0
+-- В лобби баннер опускается под полосу кнопок Roblox. left, right: сколько у краёв занято плитками на той же высоте
+function MatchHud:setBannerTop(y, left, right)
+	self._bannerLeft, self._bannerRight = left or 0, right or 0
 	self._bannerTop = y and math.max(y, 4) -- не выше холста: там кнопки Roblox
 	self:_placeBanner()
 end

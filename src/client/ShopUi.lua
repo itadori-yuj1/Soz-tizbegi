@@ -2,6 +2,7 @@
 -- «Тыңдау» (прослушать), «$N» (купить за виртуальные доллары), R$ (за Robux), «Таңдау» (выбрать).
 -- Узкое окно: в карточке название сверху, кнопки под ним. Телефон горизонтально и ПК: всё в одну строку.
 -- Сам ничего не покупает: вызывает колбэки, а решения принимает сервер.
+-- Второй режим — инвентарь «Заттар»: те же карточки, но только свои паки и без цен.
 
 local KeySoundsConfig = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("KeySoundsConfig"))
 local StudKit = require(script.Parent.StudKit)
@@ -17,9 +18,18 @@ local PAD = 12 -- отступ внутри окна и карточки
 local BUTTON_H, BUTTON_GAP = 46, 8
 local MAX_BUTTON_W = 132
 
--- callbacks: { buyCash(id), buyRobux(id), equip(id), preview(id) }
-function ShopUi.new(canvas, callbacks)
-	return setmetatable({ _canvas = canvas, _cb = callbacks, _profile = nil, _metrics = nil, _window = nil, _list = nil, _cash = nil }, ShopUi)
+-- callbacks: { buyCash(id), buyRobux(id), equip(id), preview(id) }. inventory = true: окно «Заттар»
+function ShopUi.new(canvas, callbacks, inventory)
+	return setmetatable({
+		_canvas = canvas,
+		_cb = callbacks,
+		_inventory = inventory == true,
+		_profile = nil,
+		_metrics = nil,
+		_window = nil,
+		_list = nil,
+		_cash = nil,
+	}, ShopUi)
 end
 
 function ShopUi:setProfile(profile)
@@ -52,11 +62,11 @@ function ShopUi:open()
 	self:close()
 	local m = self._metrics
 	local win = StudKit.window(self._canvas, {
-		Name = "Shop",
+		Name = self._inventory and "Inventory" or "Shop",
 		W = math.min(m.W - MARGIN * 2, MAX_W),
 		H = math.min(m.H - MARGIN * 2, MAX_H),
-		Title = "Дүкен",
-		Theme = "yellow",
+		Title = self._inventory and "Заттар" or "Дүкен",
+		Theme = self._inventory and "teal" or "yellow",
 		ZIndex = 20,
 		OnClose = function()
 			self:close()
@@ -73,9 +83,11 @@ function ShopUi:open()
 		Position = UDim2.fromOffset(PAD, 18),
 		Size = UDim2.fromOffset(win.W - PAD * 3 - 124, 24),
 	})
-	local pill, count = StudKit.cashPill(win.body, {})
-	StudKit.place(pill, win.W - PAD - 124, 10, 124, 40)
-	self._cash = count
+	if not self._inventory then
+		local pill, count = StudKit.cashPill(win.body, {})
+		StudKit.place(pill, win.W - PAD - 124, 10, 124, 40)
+		self._cash = count
+	end
 
 	self._list = make("ScrollingFrame", {
 		Name = "List",
@@ -110,7 +122,9 @@ function ShopUi:_render()
 		end
 	end
 	local profile = self._profile
-	self._cash.Text = profile and ("%d"):format(profile.cash) or "..." -- «...» пока профиль грузится
+	if self._cash then
+		self._cash.Text = profile and ("%d"):format(profile.cash) or "..." -- «...» пока профиль грузится
+	end
 
 	local portrait = self._metrics.portrait
 	local cardW = self._window.W - PAD * 2 - 13
@@ -119,6 +133,9 @@ function ShopUi:_render()
 			continue
 		end
 		local owned = profile ~= nil and profile.owned[pack.Id] == true
+		if self._inventory and not owned then
+			continue
+		end
 		local equipped = profile ~= nil and profile.equipped == pack.Id
 
 		-- { подпись, тема, действие }

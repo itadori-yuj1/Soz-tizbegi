@@ -1,11 +1,14 @@
--- Панель лобби: плитки «Дүкен», «Жаттығу» и «Профиль» у левого края и счётчик долларов.
+-- Кнопки лобби по трём зонам и счётчик долларов:
+--   слева — меню 2×2 («Дүкен», «Шақыру», «Жаттығу», «Рейтинг»), под ним доллары в нижнем углу;
+--   внизу по центру — док: «Профиль» и «Заттар»;
+--   справа — стопка у края: «Сыйлық».
 -- В полосе кнопок Roblox ничего нет: холст начинается под ней.
--- Левый край холста уже безопасный (CoreUISafeInsets): вырез камеры учтён при любом повороте.
---   ПК: три плитки столбиком у середины экрана (ниже окна чата Roblox), доллары в левом нижнем углу;
---   телефон и планшет: над джойстиком на три ряда места нет, «Профиль» стоит справа от «Дүкен»,
---   а под ним стрелка. Доллары в самом левом нижнем углу, вровень с плитками;
---   низкое окно на ПК: плитки как на телефоне, доллары под ними.
--- Стрелка ToggleButton сворачивает плитки и доллары (CollapsibleCluster) за левый край, сама остаётся у края.
+-- Края холста уже безопасные (CoreUISafeInsets): вырез камеры учтён при любом повороте.
+--   ПК: меню у середины экрана (ниже окна чата Roblox), правая стопка ниже списка игроков Roblox;
+--   телефон: меню у середины экрана, но выше джойстика, правая стопка прямо над кнопкой прыжка.
+-- Две стрелки сворачивают блоки за свой край, сами остаются у края: ToggleButton — меню и доллары
+-- (CollapsibleCluster), RailToggleButton — правую стопку (RailCluster). Пока стопка свёрнута, её счётчик
+-- показывает стрелка. Док на месте всегда.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -20,6 +23,8 @@ local make = StudKit.make
 
 -- Всё в px экрана: масштаб окна размеры не раздувает
 local LEFT, TOP, BOTTOM = 16, 6, 16
+local DOCK_PHONE = 6 -- отступ дока от низа на телефоне
+local MENU_LIFT = 12 -- на телефоне меню ещё выше над джойстиком, чем правая стопка над прыжком
 local TILE_MIN, TILE_MAX = 44, 88
 local TILE_PHONE, TILE_BASE = 64, 64
 local TILE_SHARE = 0.09 -- доля высоты экрана на ПК и планшете, в пределах TILE_BASE..TILE_MAX
@@ -36,37 +41,52 @@ local STICK_GAP = 12 -- между долларами и джойстиком
 local STICK_PHONE, STICK_TABLET = 93, 186
 -- Низ окна чата Roblox от верха холста: доля высоты + постоянная часть (замерено на ПК)
 local CHAT_SHARE, CHAT_BASE = 0.25, 78
+-- Низ списка игроков Roblox: он справа вверху и растёт до половины экрана
+local PLAYERS_SHARE, PLAYERS_BASE = 0.5, 40
+local JUMP_TABLET = 232 -- верх кнопки прыжка Roblox от нижнего края планшета (TouchJump)
 local TOGGLE_W, TOGGLE_H = 40, 48
-local TOGGLE_GAP = 11 -- между плитками и стрелкой
+local TOGGLE_GAP, TOGGLE_GAP_PHONE = 11, 20 -- между меню и стрелкой
 local BANNER_BOTTOM = 60 -- px холста: ниже баннера лобби, на узком телефоне он доходит до стрелки
 local OFFSCREEN = 90 -- запас сдвига: холст начинается правее выреза камеры
 local FOLD = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local TILES_GUARD = 0.4 -- с после стрелки: плитка приезжает под палец, двойной тап не должен её нажать
 
--- Чистый расчёт в px холста: колонка { x, y, tile, gap }, доллары { cashY, cashW, cashH }
+-- Чистый расчёт в px холста: плитка { tile, gap }, меню { x, y, span }, док { dockX, dockY },
+-- правая стопка { railX, railY }, доллары { cashY, cashW, cashH }
 -- (на сенсорном экране вместо cashY отступ снизу cashBottom),
--- стрелка { toggleX, toggleY, toggleW, toggleH } и сдвиг свёрнутого блока { slide }
+-- стрелки { toggleW, toggleH }: левая { toggleX, toggleY }, правая { railToggleX, railToggleY }, свёрнутая
+-- правая стоит в railEdgeX. Сдвиг свёрнутых блоков { slide, railSlide }
 function LobbyBar.measure(m)
-	local h = m.H * m.scale
+	local w, h = m.W * m.scale, m.H * m.scale
 	local hasStick = m.compact or m.touch
+	local phone = m.compact and m.touch
 	local floor = hasStick and h - (m.compact and STICK_PHONE or STICK_TABLET) - STICK_GAP or h - BOTTOM
 	local gap = m.compact and 8 or 12
 	local cash = m.compact and CASH_MIN or math.clamp(h * CASH_SHARE, CASH_MIN, CASH_MAX)
 
 	local tile = m.compact and TILE_PHONE or math.clamp(h * TILE_SHARE, TILE_BASE, TILE_MAX)
 	tile = math.clamp((floor - TOP - cash - CASH_GAP - gap) / 2, TILE_MIN, tile)
-	local chat = h * CHAT_SHARE + CHAT_BASE
-	local grid = hasStick or chat + tile * 3 + gap * 2 + CASH_GAP + cash > floor
-	local column = grid and tile * 2 + gap or tile * 3 + gap * 2
+	local span = tile * 2 + gap -- сторона меню и ширина дока
 
-	local y = TOP
-	if not m.compact then
-		y = math.max((h - column) / 2, chat)
-		y = math.max(TOP, math.min(y, floor - cash - CASH_GAP - column))
+	local dockX, dockY = (w - span) / 2, h - (phone and DOCK_PHONE or BOTTOM) - tile
+	local menuFloor = floor - cash - CASH_GAP
+	if not hasStick and dockX < LEFT + span + TOGGLE_GAP + TOGGLE_W + gap then
+		dockY = menuFloor - tile -- узкое окно на ПК: док над долларами, меню над доком
+		menuFloor = dockY - CASH_GAP
 	end
-	local cashY = hasStick and y + column + CASH_GAP or floor - cash
-	-- стрелка: у столбика напротив середины, в сетке напротив нижнего ряда
-	local toggleMid = grid and y + tile * 1.5 + gap or y + column / 2
+
+	local toggleGap = phone and TOGGLE_GAP_PHONE or TOGGLE_GAP
+	local y, railY = TOP, TOP
+	if phone then
+		-- доллары в углу под джойстиком, место под них не нужно. Прыжок Roblox чуть ниже верха джойстика
+		y = math.max(TOP, math.min((h - span) / 2, floor - MENU_LIFT - span))
+		railY = floor - tile
+	elseif not m.compact then
+		y = math.max((h - span) / 2, h * CHAT_SHARE + CHAT_BASE)
+		y = math.max(TOP, math.min(y, menuFloor - span))
+		railY = math.min(h * PLAYERS_SHARE + PLAYERS_BASE, h - (m.touch and JUMP_TABLET or BOTTOM) - gap - tile)
+	end
+	local cashY = hasStick and y + span + CASH_GAP or floor - cash
 
 	local px = 1 / m.scale
 	return {
@@ -74,16 +94,24 @@ function LobbyBar.measure(m)
 		y = y * px,
 		tile = tile * px,
 		gap = gap * px,
-		grid = grid,
+		span = span * px,
+		dockX = dockX * px,
+		dockY = dockY * px,
+		railX = (w - LEFT - tile) * px,
+		railY = railY * px,
 		cashY = cashY * px,
 		cashW = cash * CASH_ASPECT * px,
 		cashH = (m.touch and (m.compact and CASH_PHONE or CASH_TABLET) or cash) * px,
 		cashBottom = CASH_LOW * px,
-		toggleX = (LEFT + tile + TOGGLE_GAP) * px,
-		toggleY = math.max((toggleMid - TOGGLE_H / 2) * px, BANNER_BOTTOM),
+		toggleX = (LEFT + span + toggleGap) * px,
+		toggleY = math.max((y + span - (tile + TOGGLE_H) / 2) * px, BANNER_BOTTOM),
 		toggleW = TOGGLE_W * px,
 		toggleH = TOGGLE_H * px,
-		slide = (LEFT + math.max(grid and tile * 2 + gap or tile, cash * CASH_ASPECT) + OFFSCREEN) * px,
+		slide = (LEFT + math.max(span, cash * CASH_ASPECT) + OFFSCREEN) * px,
+		railToggleX = (w - LEFT - tile - toggleGap - TOGGLE_W) * px,
+		railToggleY = (railY + (tile - TOGGLE_H) / 2) * px,
+		railEdgeX = (w - LEFT - TOGGLE_W) * px,
+		railSlide = (LEFT + tile + OFFSCREEN) * px,
 	}
 end
 
@@ -92,7 +120,7 @@ local function slot(parent, name)
 	return make("Frame", { Name = name, BackgroundTransparency = 1 }, parent)
 end
 
--- callbacks: { onPractice(), onShop(), onProfile(), onToggled() }
+-- callbacks: { onShop(), onPractice(), onProfile(), onInventory(), onDaily(), onRating(), onInvite(), onToggled() }
 function LobbyBar.new(canvas, callbacks)
 	local root = make("Frame", {
 		Name = "LobbyBar",
@@ -100,112 +128,128 @@ function LobbyBar.new(canvas, callbacks)
 		Size = UDim2.fromScale(1, 1),
 		ZIndex = 3,
 	}, canvas)
-	local cluster = make("Frame", {
-		Name = "CollapsibleCluster",
-		BackgroundTransparency = 1,
-		Size = UDim2.fromScale(1, 1),
-	}, root)
-	local tiles = make("Frame", { Name = "Tiles", BackgroundTransparency = 1 }, cluster)
+	local function cluster(name)
+		return make("Frame", { Name = name, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, root)
+	end
+	local menuCluster, railCluster = cluster("CollapsibleCluster"), cluster("RailCluster")
 
-	-- right: правее этой линии блок не мешает
+	-- Зона плиток: cols — сколько в ряду, дальше следующий ряд
+	local function zone(parent, name, cols)
+		return { frame = make("Frame", { Name = name, BackgroundTransparency = 1 }, parent), cols = cols, slots = {} }
+	end
+	local menu, dock, rail = zone(menuCluster, "Tiles", 2), zone(root, "Dock", 2), zone(railCluster, "Rail", 1)
+
+	-- right: правее этой линии левый блок не мешает
 	local self = setmetatable({
 		root = root,
 		right = 0,
-		collapsed = false,
-		isTweening = false,
-		_cluster = cluster,
-		_tiles = tiles,
+		_menu = menu,
+		_dock = dock,
+		_rail = rail,
 		_badges = {},
-		_tweens = {},
+		_railCounts = {}, -- [имя плитки] = число на ней, только правая стопка
 		_tilesReadyAt = 0,
 		_onToggled = callbacks.onToggled,
 	}, LobbyBar)
-	self._shopSlot = slot(tiles, "ShopSlot")
-	self._practiceSlot = slot(tiles, "PracticeSlot")
-	self._profileSlot = slot(tiles, "ProfileSlot")
 
-	local function guarded(fn)
-		return function()
-			if os.clock() >= self._tilesReadyAt then
-				fn()
-			end
+	local function addTile(area, name, text, theme, icon, onActivated)
+		local frame = slot(area.frame, name .. "Slot")
+		table.insert(area.slots, frame)
+		local _, setBadge = StudKit.tile(frame, {
+			Name = name,
+			Text = text,
+			Theme = theme,
+			Icon = icon,
+			OnActivated = function()
+				if os.clock() >= self._tilesReadyAt then
+					onActivated()
+				end
+			end,
+		})
+		self._badges[name] = setBadge
+		if area == rail then
+			self._railCounts[name] = 0
 		end
 	end
+	local practiceIcon = Config.PRACTICE_ICON ~= "" and Config.PRACTICE_ICON or StudKit.ICONS.practice
+	addTile(menu, "Shop", "Дүкен", "green", StudKit.ICONS.cart, callbacks.onShop)
+	addTile(menu, "Invite", "Шақыру", "blue", StudKit.INVITE_ICON_ID, callbacks.onInvite)
+	addTile(menu, "Practice", "Жаттығу", "blue", practiceIcon, callbacks.onPractice)
+	addTile(menu, "Rating", "Рейтинг", "red", StudKit.RATING_ICON_ID, callbacks.onRating)
+	addTile(dock, "Profile", "Профиль", "yellow", StudKit.ICONS.player, callbacks.onProfile)
+	addTile(dock, "Inventory", "Заттар", "teal", StudKit.INVENTORY_ICON_ID, callbacks.onInventory)
+	addTile(rail, "Daily", "Сыйлық", "purple", StudKit.REWARDS_ICON_ID, callbacks.onDaily)
+	self._cash, self._count = StudKit.cashCounter(menuCluster, {})
 
-	local _
-	_, self._badges.shop = StudKit.tile(self._shopSlot, {
-		Name = "Shop",
-		Text = "Дүкен",
-		Theme = "green",
-		Icon = StudKit.ICONS.cart,
-		OnActivated = guarded(callbacks.onShop),
-	})
-	_, self._badges.practice = StudKit.tile(self._practiceSlot, {
-		Name = "Practice",
-		Text = "Жаттығу",
-		Theme = "blue",
-		Icon = Config.PRACTICE_ICON ~= "" and Config.PRACTICE_ICON or StudKit.ICONS.practice,
-		OnActivated = guarded(callbacks.onPractice),
-	})
-	StudKit.tile(self._profileSlot, {
-		Name = "Profile",
-		Text = "Профиль",
-		Theme = "yellow",
-		Icon = StudKit.ICONS.player,
-		OnActivated = guarded(callbacks.onProfile),
-	})
-	self._cash, self._count = StudKit.cashCounter(cluster, {})
-
-	self._toggleSlot = make("Frame", { Name = "ToggleSlot", BackgroundTransparency = 1, ZIndex = 2 }, root)
-	_, self._arrow = StudKit.arrowButton(self._toggleSlot, {
-		Name = "ToggleButton",
-		OnActivated = function()
-			self:setCollapsed(not self.collapsed)
-		end,
-	})
+	-- Сторона: блок, его стрелка и то, свёрнут ли он
+	local function side(block, slotName, buttonName)
+		local this = { cluster = block, collapsed = false, tweening = false, tweens = {} }
+		this.toggle = make("Frame", { Name = slotName, BackgroundTransparency = 1, ZIndex = 2 }, root)
+		local _
+		_, this.arrow, this.setBadge = StudKit.arrowButton(this.toggle, {
+			Name = buttonName,
+			OnActivated = function()
+				self:_setCollapsed(this, not this.collapsed)
+			end,
+		})
+		return this
+	end
+	self._left = side(menuCluster, "ToggleSlot", "ToggleButton")
+	self._right = side(railCluster, "RailToggleSlot", "RailToggleButton")
 	return self
 end
 
 -- Куда приходят блок, стрелка и её поворот в текущем состоянии
-function LobbyBar:_goals()
-	local r, folded = self._r, self.collapsed
+function LobbyBar:_goals(side)
+	local r, folded = self._r, side.collapsed
+	local shift, x, y, rotation
+	if side == self._left then
+		shift, x, y = folded and -r.slide or 0, folded and r.x or r.toggleX, r.toggleY
+		rotation = folded and 180 or 0
+	else
+		shift, x, y = folded and r.railSlide or 0, folded and r.railEdgeX or r.railToggleX, r.railToggleY
+		rotation = folded and 0 or 180
+	end
 	return {
-		{ self._cluster, { Position = UDim2.fromOffset(folded and -r.slide or 0, 0) } },
-		{ self._toggleSlot, { Position = UDim2.fromOffset(folded and r.x or r.toggleX, r.toggleY) } },
-		{ self._arrow, { Rotation = folded and 180 or 0 } },
+		{ side.cluster, { Position = UDim2.fromOffset(shift, 0) } },
+		{ side.toggle, { Position = UDim2.fromOffset(x, y) } },
+		{ side.arrow, { Rotation = rotation } },
 	}
 end
 
-function LobbyBar:_updateRight()
+-- Всё, что зависит от свёрнутых блоков: край левого и счётчик на стрелке правого
+function LobbyBar:_refresh()
 	local r = self._r
-	self.right = (self.collapsed and r.x or r.toggleX) + r.toggleW + 3 -- 3: обводка
-	if r.grid and not self.collapsed then
-		self.right = math.max(self.right, r.x + r.tile * 2 + r.gap + 4)
+	self.right = (self._left.collapsed and r.x or r.toggleX) + r.toggleW + 4 -- 4: обводка
+	local sum = 0
+	for _, n in self._railCounts do
+		sum += n
 	end
+	self._right.setBadge(self._right.collapsed and sum or nil)
 end
 
 -- Свернуть или вернуть блок. Пока идёт анимация, новые нажатия не принимаются.
-function LobbyBar:setCollapsed(collapsed)
-	if self.isTweening or collapsed == self.collapsed then
+function LobbyBar:_setCollapsed(side, collapsed)
+	if side.tweening or collapsed == side.collapsed then
 		return
 	end
-	self.isTweening = true
+	side.tweening = true
 	self._tilesReadyAt = os.clock() + TILES_GUARD
-	self.collapsed = collapsed
-	self._cluster.Visible = true
-	self:_updateRight()
+	side.collapsed = collapsed
+	side.cluster.Visible = true
+	self:_refresh()
 
-	self._tweens = {}
-	for i, goal in self:_goals() do
-		self._tweens[i] = TweenService:Create(goal[1], FOLD, goal[2])
+	side.tweens = {}
+	for i, goal in self:_goals(side) do
+		side.tweens[i] = TweenService:Create(goal[1], FOLD, goal[2])
 	end
-	self._tweens[1].Completed:Once(function(state)
+	side.tweens[1].Completed:Once(function(state)
 		if state == Enum.PlaybackState.Completed then -- при отмене всё уже расставил layout
-			self._cluster.Visible = not self.collapsed
-			self.isTweening = false
+			side.cluster.Visible = not side.collapsed
+			side.tweening = false
 		end
 	end)
-	for _, tween in self._tweens do
+	for _, tween in side.tweens do
 		tween:Play()
 	end
 	if self._onToggled then
@@ -214,34 +258,39 @@ function LobbyBar:setCollapsed(collapsed)
 end
 
 -- Экран повернули или изменили размер: анимация обрывается, блок сразу встаёт на место
-function LobbyBar:_snap()
-	for _, tween in self._tweens do
+function LobbyBar:_snap(side)
+	for _, tween in side.tweens do
 		tween:Cancel()
 	end
-	self._tweens = {}
-	self.isTweening = false
-	for _, goal in self:_goals() do
+	side.tweens = {}
+	side.tweening = false
+	for _, goal in self:_goals(side) do
 		for name, value in goal[2] do
 			goal[1][name] = value
 		end
 	end
-	self._cluster.Visible = not self.collapsed
-	self:_updateRight()
+	side.cluster.Visible = not side.collapsed
+end
+
+-- Расставить плитки зоны от её левого верхнего угла
+function LobbyBar:_arrange(area, x, y)
+	local r = self._r
+	local step = r.tile + r.gap
+	local rows = math.ceil(#area.slots / area.cols)
+	area.frame.Position = UDim2.fromOffset(x, y)
+	area.frame.Size = UDim2.fromOffset(step * area.cols - r.gap, step * rows - r.gap)
+	for i, s in area.slots do
+		s.Size = UDim2.fromOffset(r.tile, r.tile)
+		s.Position = UDim2.fromOffset((i - 1) % area.cols * step, (i - 1) // area.cols * step)
+	end
 end
 
 function LobbyBar:layout(m)
 	local r = LobbyBar.measure(m)
 	self._r = r
-	self._tiles.Position = UDim2.fromOffset(r.x, r.y)
-	local step = r.tile + r.gap
-	self._tiles.Size = UDim2.fromOffset(r.grid and step + r.tile or r.tile, step * (r.grid and 1 or 2) + r.tile)
-	for i, s in { self._shopSlot, self._practiceSlot, self._profileSlot } do
-		s.Size = UDim2.fromOffset(r.tile, r.tile)
-		s.Position = UDim2.fromOffset(0, (i - 1) * step)
-	end
-	if r.grid then
-		self._profileSlot.Position = UDim2.fromOffset(step, 0)
-	end
+	self:_arrange(self._menu, r.x, r.y)
+	self:_arrange(self._dock, r.dockX, r.dockY)
+	self:_arrange(self._rail, r.railX, r.railY)
 	if m.touch then
 		-- место под доллары в колонке остаётся пустым, поэтому плитки не сдвигаются
 		self._cash.AnchorPoint = Vector2.new(0, 1)
@@ -250,26 +299,39 @@ function LobbyBar:layout(m)
 	else
 		StudKit.place(self._cash, r.x, r.cashY, r.cashW, r.cashH)
 	end
-	self._toggleSlot.Size = UDim2.fromOffset(r.toggleW, r.toggleH)
-	self:_snap()
+	for _, side in { self._left, self._right } do
+		side.toggle.Size = UDim2.fromOffset(r.toggleW, r.toggleH)
+		self:_snap(side)
+	end
+	self:_refresh()
 end
 
--- Правый край плиток, стоящих у верха экрана (там же, где баннер), или 0
-function LobbyBar:topRight()
+-- Что занято слева и справа у верха экрана, там же, где баннер: ширина от каждого края, px холста.
+-- Левая стрелка всегда ниже баннера, правая стоит вровень с плиткой
+function LobbyBar:topInsets()
 	local r = self._r
-	if self.collapsed or not r.grid or r.y > BANNER_BOTTOM then
-		return 0
+	local left = not self._left.collapsed and r.y < BANNER_BOTTOM and r.x + r.span + 4 or 0
+	local right = 0
+	if r.railY < BANNER_BOTTOM then
+		local folded = self._right.collapsed
+		right = r.x + r.toggleW + 4 + (folded and 0 or r.railEdgeX - r.railToggleX)
 	end
-	return r.x + r.tile * 2 + r.gap + 4 -- 4: обводка
+	return left, right
 end
 
 function LobbyBar:setCash(cash)
 	self._count.Text = ("%d"):format(cash)
 end
 
--- Счётчик на плитке: name = "shop" | "practice", n = nil или 0 прячет его
+-- Счётчик на плитке: name — имя плитки («Daily»), n = nil или 0 прячет его
 function LobbyBar:setBadge(name, n)
 	self._badges[name](n)
+	if self._railCounts[name] then
+		self._railCounts[name] = n or 0
+		if self._r then
+			self:_refresh()
+		end
+	end
 end
 
 function LobbyBar:setVisible(visible)
