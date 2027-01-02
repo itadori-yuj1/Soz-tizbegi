@@ -19,6 +19,7 @@ local ProfileUi = require(script.Parent.ProfileUi)
 local ProfileViewer = require(script.Parent.ProfileViewer)
 local StreakBadges = require(script.Parent.StreakBadges)
 local ShopUi = require(script.Parent.ShopUi)
+local PassUi = require(script.Parent.PassUi)
 local RewardsUi = require(script.Parent.RewardsUi)
 local RatingUi = require(script.Parent.RatingUi)
 local StudKit = require(script.Parent.StudKit)
@@ -187,6 +188,8 @@ local function restoreNames()
 end
 
 -- Магазин и инвентарь: клиент только просит, сервер решает
+local shop, inventory
+local passUi = PassUi.new(screen.canvas)
 local packActions = {
 	buyCash = function(id)
 		buyPack:FireServer(id, "cash")
@@ -200,9 +203,17 @@ local packActions = {
 	preview = function(id)
 		KeySoundPlayer.Preview(id)
 	end,
+	openShop = function()
+		inventory:close()
+		shop:open("sounds")
+	end,
+	openPass = function()
+		shop:close()
+		passUi:open()
+	end,
 }
-local shop = ShopUi.new(screen.canvas, packActions)
-local inventory = ShopUi.new(screen.canvas, packActions, true)
+shop = ShopUi.new(screen.canvas, packActions)
+inventory = ShopUi.new(screen.canvas, packActions, true)
 local me = { id = player.UserId, name = player.Name, displayName = player.DisplayName }
 local profileUi = ProfileUi.new(screen.canvas, me)
 local ratingUi = RatingUi.new(screen.canvas)
@@ -255,7 +266,7 @@ AvatarEditorService.PromptSetFavoriteCompleted:Connect(function(result)
 end)
 
 -- Окна лобби: открыто не больше одного, в партии все закрыты
-local windows = { shop, inventory, profileUi, rewardsUi, ratingUi }
+local windows = { shop, inventory, passUi, profileUi, rewardsUi, ratingUi }
 local function closeWindows()
 	for _, window in windows do
 		window:close()

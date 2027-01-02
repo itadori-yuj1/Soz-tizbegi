@@ -17,7 +17,7 @@ local HEAD_H, ROW_H = 34, 46
 local PLACE_W, AVATAR = 34, 34
 local COLUMNS = { { "trophy", "wins" }, { "fire", "streak" }, { "cash", "cash" } }
 local PLACE_COLORS = { StudKit.COLORS.gold, Color3.fromRGB(214, 222, 232), Color3.fromRGB(232, 150, 88) }
-local ROW, OWN_ROW = Color3.fromRGB(34, 44, 56), Color3.fromRGB(28, 96, 160)
+local ROW, OWN_ROW = StudKit.COLORS.panel, Color3.fromRGB(28, 96, 160)
 
 function RatingUi.new(canvas)
 	return setmetatable(
@@ -59,7 +59,9 @@ function RatingUi:open()
 		W = math.min(m.W - MARGIN * 2, MAX_W),
 		H = math.min(m.H - MARGIN * 2, MAX_H),
 		Title = "Рейтинг",
-		Theme = "red",
+		Icon = StudKit.RATING_ICON_ID,
+		Theme = "blue",
+		Sheet = StudKit.sheetHeader(m),
 		ZIndex = 20,
 		OnClose = function()
 			self:close()

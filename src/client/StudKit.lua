@@ -47,6 +47,9 @@ StudKit.ICONS = {
 	check = "rbxassetid://75340450258025", -- UI/Checkmark/Checkmark 1st Outline
 	chest = "rbxassetid://96112047202196", -- Item/Chest/Chest 1st Outline
 	medal = "rbxassetid://101110170593107", -- Item/Medal/Golden Medal 1st Outline
+	ticket = "rbxassetid://121825811165728", -- Ticket/Golden Ticket 1st Outline
+	crown = "rbxassetid://99075977473111", -- Crown/Crown 1st Outline
+	lock = "rbxassetid://99673707827333", -- Lock/Lock 1st Outline
 }
 
 StudKit.COLORS = {
@@ -57,6 +60,9 @@ StudKit.COLORS = {
 	insetStroke = RGB(8, 12, 14),
 	insetLine = RGB(75, 125, 145),
 	textStroke = RGB(12, 20, 26),
+	sheet = RGB(43, 37, 52), -- тело окон лобби (StudKit.window, Sheet)
+	sheetEdge = RGB(18, 14, 24),
+	panel = RGB(62, 53, 76), -- плашка внутри такого окна
 }
 
 local function seq(...)
@@ -118,6 +124,58 @@ StudKit.THEMES = {
 		lip = seq(RGB(14, 78, 62), RGB(10, 60, 48)),
 		edge = RGB(4, 34, 28),
 		text = RGB(4, 38, 30),
+	},
+	-- окна лобби: карточки, вкладки и кнопки внутри «листа»
+	sky = {
+		face = seq(RGB(164, 220, 250), RGB(92, 166, 226)),
+		lip = seq(RGB(34, 84, 130), RGB(26, 66, 106)),
+		edge = RGB(18, 26, 40),
+		text = RGB(18, 34, 56),
+	},
+	grass = {
+		face = seq(RGB(132, 232, 92), RGB(58, 184, 58)),
+		lip = seq(RGB(24, 108, 36), RGB(18, 84, 28)),
+		edge = RGB(14, 30, 18),
+		text = RGB(12, 50, 18),
+	},
+	forest = {
+		face = seq(RGB(72, 152, 78), RGB(40, 106, 50)),
+		lip = seq(RGB(22, 66, 30), RGB(16, 50, 24)),
+		edge = RGB(12, 24, 16),
+		text = RGB(10, 36, 16),
+	},
+	violet = {
+		face = seq(RGB(184, 142, 255), RGB(118, 72, 218)),
+		lip = seq(RGB(66, 34, 140), RGB(50, 26, 112)),
+		edge = RGB(24, 14, 44),
+		text = RGB(38, 18, 78),
+	},
+	navy = {
+		face = seq(RGB(78, 62, 158), RGB(50, 38, 116)),
+		lip = seq(RGB(30, 22, 74), RGB(24, 18, 60)),
+		edge = RGB(16, 12, 30),
+		text = RGB(20, 14, 48),
+	},
+	coral = {
+		face = seq(RGB(250, 132, 142), RGB(226, 72, 96)),
+		lip = seq(RGB(134, 26, 48), RGB(106, 20, 38)),
+		edge = RGB(44, 10, 20),
+		text = RGB(70, 12, 28),
+	},
+	-- только для шапки магазина: радуга идёт слева направо
+	rainbow = {
+		face = seq(
+			RGB(240, 104, 92),
+			RGB(250, 170, 70),
+			RGB(248, 226, 92),
+			RGB(116, 228, 104),
+			RGB(84, 214, 240),
+			RGB(150, 96, 244)
+		),
+		turn = 0,
+		lip = seq(RGB(66, 34, 140), RGB(50, 26, 112)),
+		edge = RGB(24, 14, 44),
+		text = RGB(40, 24, 48),
 	},
 }
 
@@ -270,9 +328,11 @@ local function stripes(bands)
 end
 local SHINE = stripes({ { 0.326, 0.391, 0.74 }, { 0.538, 0.572, 0.76 }, { 0.641, 0.694, 0.79 } })
 
--- Лицо кнопки или шапки: градиент, блики, светлый внутренний кант
-local function dressFace(face, theme)
-	StudKit.gradient(face, theme.face).Name = "Fill"
+-- Лицо кнопки или шапки: градиент, блики, светлый внутренний кант. corner: скругление в px, nil — прямые углы
+local function dressFace(face, theme, corner)
+	local fill = StudKit.gradient(face, theme.face)
+	fill.Name = "Fill"
+	fill.Rotation = theme.turn or 90
 	local shine = make("Frame", { Name = "Shine", BackgroundColor3 = WHITE, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1) }, face)
 	make("UIGradient", { Transparency = SHINE, Rotation = 60.57 }, shine)
 	local line = make("Frame", {
@@ -283,6 +343,12 @@ local function dressFace(face, theme)
 		ZIndex = 2,
 	}, face)
 	StudKit.stroke(line, WHITE, 1, 0.3)
+	if corner then
+		for _, part in { face, shine } do
+			StudKit.corner(part, corner)
+		end
+		StudKit.corner(line, corner - 1)
+	end
 end
 
 -- ===== кнопка =====
@@ -332,7 +398,9 @@ local function springy(b, hover)
 	end)
 end
 
--- props: Name, Text, Theme, Max, Icon, IconSize, ZIndex, LayoutOrder, OnActivated. Место задаёт StudKit.place.
+-- props: Name, Text, Theme, Max, Icon, IconSize, ZIndex, LayoutOrder, OnActivated, Round (скруглённая, для «листа»).
+-- Место задаёт StudKit.place.
+local ROUND = 9
 function StudKit.button(parent, props)
 	local theme = StudKit.THEMES[props.Theme or "blue"]
 	local b = make("TextButton", {
@@ -344,14 +412,19 @@ function StudKit.button(parent, props)
 		ZIndex = props.ZIndex or 1,
 		LayoutOrder = props.LayoutOrder or 0,
 	}, parent)
+	-- у скруглённой грань лежит под всем лицом: иначе в углах был бы просвет
 	local lip = make("Frame", {
 		Name = "Lip",
 		BackgroundColor3 = WHITE,
 		BorderSizePixel = 0,
-		Position = UDim2.new(0, 2, 1, -8),
-		Size = UDim2.new(1, -4, 0, 6),
+		Position = props.Round and UDim2.fromOffset(2, 2) or UDim2.new(0, 2, 1, -8),
+		Size = props.Round and UDim2.new(1, -4, 1, -4) or UDim2.new(1, -4, 0, 6),
 	}, b)
 	StudKit.gradient(lip, theme.lip)
+	if props.Round then
+		StudKit.corner(b, ROUND)
+		StudKit.corner(lip, ROUND - 2)
+	end
 	local face = make("Frame", {
 		Name = "Face",
 		BackgroundColor3 = WHITE,
@@ -361,7 +434,7 @@ function StudKit.button(parent, props)
 		Size = UDim2.new(1, -4, 1, -9),
 		ZIndex = 2,
 	}, b)
-	dressFace(face, theme)
+	dressFace(face, theme, props.Round and ROUND - 2 or nil)
 
 	local left = 8
 	if props.Icon then
@@ -565,31 +638,64 @@ function StudKit.inset(parent, props)
 	return f
 end
 
--- Плашка с долларами: иконка и число. Возвращает рамку и подпись с числом.
-function StudKit.cashPill(parent, props)
-	local pill = StudKit.inset(parent, { Name = props.Name or "Cash", ZIndex = props.ZIndex })
-	make("ImageLabel", {
+-- Картинка, вписанная в прямоугольник
+function StudKit.picture(parent, image, x, y, w, h)
+	return make("ImageLabel", {
 		Name = "Icon",
 		BackgroundTransparency = 1,
-		Image = StudKit.CURRENCY_ICON_ID,
+		Image = image,
 		ScaleType = Enum.ScaleType.Fit,
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 5, 0.5, 0),
-		Size = UDim2.fromOffset(32, 32),
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(w, h),
 		ZIndex = 2,
-	}, pill)
-	local count = StudKit.text(pill, {
-		Name = "Count",
-		Text = props.Text or "0",
-		Color = StudKit.COLORS.gold,
-		Max = 22,
-		AlignX = Enum.TextXAlignment.Left,
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 42, 0.5, 0),
-		Size = UDim2.new(1, -52, 0, 26),
+	}, parent)
+end
+
+-- Яркая скруглённая карточка «листа»: градиент темы, блики, тёмный контур
+function StudKit.card(parent, name, theme, x, y, w, h)
+	theme = StudKit.THEMES[theme]
+	local f = make("Frame", {
+		Name = name,
+		BackgroundColor3 = WHITE,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(w, h),
+	}, parent)
+	dressFace(f, theme, ROUND)
+	StudKit.stroke(f, theme.edge, 3)
+	return f
+end
+
+-- Клавиша цвета звукового пака: картинок для паков нет, она нарисована рамками
+local PACK_KEYS = {
+	default_red = { RGB(255, 112, 112), RGB(206, 34, 48) },
+	blue_clicky = { RGB(118, 190, 255), RGB(32, 104, 222) },
+	brown_tactile = { RGB(206, 156, 112), RGB(128, 78, 44) },
+	thocky_cream = { RGB(255, 246, 220), RGB(224, 198, 148) },
+}
+function StudKit.packKey(parent, packId, x, y, size)
+	local colors = PACK_KEYS[packId] or { RGB(150, 160, 176), RGB(88, 98, 116) }
+	local key = make("Frame", {
+		Name = "Key",
+		BackgroundColor3 = colors[2]:Lerp(Color3.new(), 0.35),
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.fromOffset(size, size),
 		ZIndex = 2,
-	})
-	return pill, count
+	}, parent)
+	make("UICorner", { CornerRadius = UDim.new(0.18, 0) }, key)
+	StudKit.stroke(key, StudKit.COLORS.sheetEdge, math.max(2, size * 0.04))
+	local cap = make("Frame", {
+		Name = "Cap",
+		BackgroundColor3 = WHITE,
+		BorderSizePixel = 0,
+		Position = UDim2.fromScale(0.1, 0.05),
+		Size = UDim2.fromScale(0.8, 0.74),
+	}, key)
+	make("UICorner", { CornerRadius = UDim.new(0.18, 0) }, cap)
+	StudKit.gradient(cap, ColorSequence.new(colors[1], colors[2]))
+	StudKit.text(cap, { Text = "Ә", Max = 60, Position = UDim2.fromScale(0.14, 0.1), Size = UDim2.fromScale(0.72, 0.8) })
+	return key
 end
 
 -- Счётчик долларов без плашки: крупная иконка и число с обводкой, размер задаёт рамка
@@ -622,9 +728,46 @@ function StudKit.cashCounter(parent, props)
 	return root, count
 end
 
--- Окно по центру с затемнением позади. Возвращает { root, window, body, W, H } (W, H — размер тела).
--- props: Name, W, H, Title, Icon (слева от заголовка), Theme (шапка), OnClose, ZIndex
+-- Шапка «листа»: скруглена сверху, нижние углы закрыты полосой цвета тела. По ней разбросаны бледные буквы
+local SHEET_CORNER = 14
+local SHEET_LETTERS = { "Ә", "Қ", "Ң", "Ө", "Ұ", "Ғ", "Ү", "І", "Һ" }
+local function dressSheet(window, header, headerH, width)
+	StudKit.corner(window, SHEET_CORNER)
+	header.Size = UDim2.new(1, 0, 0, headerH + SHEET_CORNER)
+	for i = 1, width // 52 do
+		make("TextLabel", {
+			Name = "Letter",
+			BackgroundTransparency = 1,
+			FontFace = StudKit.FONT,
+			Text = SHEET_LETTERS[(i - 1) % #SHEET_LETTERS + 1],
+			TextColor3 = WHITE,
+			TextTransparency = 0.82,
+			TextSize = 20,
+			Rotation = i % 2 == 0 and 12 or -12,
+			Position = UDim2.fromOffset((i - 1) * 52 + 16, i % 2 == 0 and headerH - 26 or 3),
+			Size = UDim2.fromOffset(24, 24),
+		}, header)
+	end
+	for _, strip in { { StudKit.COLORS.sheet, SHEET_CORNER }, { StudKit.COLORS.sheetEdge, 3 } } do
+		make("Frame", {
+			Name = "HeaderEdge",
+			BackgroundColor3 = strip[1],
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(0, headerH),
+			Size = UDim2.new(1, 0, 0, strip[2]),
+		}, window)
+	end
+end
+
+-- Окно по центру с затемнением позади. Возвращает { root, window, body, W, H, header } (W, H — размер тела,
+-- header — { x, w, h }: свободная часть шапки правее иконки, заголовок занимает её левый край).
+-- props: Name, W, H, Title, Icon (слева от заголовка), Theme (шапка), OnClose, ZIndex,
+--   Sheet — скруглённое окно лобби; значение — высота шапки (StudKit.sheetHeader),
+--   TitleW — ширина заголовка, если правее него в шапке стоит что-то ещё
 local HEADER = 58
+function StudKit.sheetHeader(m)
+	return m.compact and 46 or 60
+end
 local BLEED = 200 -- затемнение выходит за холст: закрывает зону топбара и вырез
 function StudKit.window(canvas, props)
 	local root = make("Frame", {
@@ -646,10 +789,12 @@ function StudKit.window(canvas, props)
 		Size = UDim2.new(1, BLEED * 2, 1, BLEED * 2),
 	}, root)
 
+	local sheet = props.Sheet
+	local headerH = sheet or HEADER
 	local window = make("Frame", {
 		Name = "Window",
-		BackgroundColor3 = RGB(16, 22, 28),
-		BackgroundTransparency = 0.08,
+		BackgroundColor3 = sheet and StudKit.COLORS.sheet or RGB(16, 22, 28),
+		BackgroundTransparency = sheet and 0 or 0.08,
 		BorderSizePixel = 0,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -663,23 +808,24 @@ function StudKit.window(canvas, props)
 		BackgroundColor3 = WHITE,
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
-		Size = UDim2.new(1, 0, 0, HEADER),
+		Size = UDim2.new(1, 0, 0, headerH),
 	}, window)
 	local theme = StudKit.THEMES[props.Theme or "blue"]
-	dressFace(header, theme)
+	dressFace(header, theme, sheet and SHEET_CORNER or nil)
+	if sheet then
+		dressSheet(window, header, headerH, props.W)
+	end
 	local titleX = 16
-	if props.Icon then
-		make("ImageLabel", {
-			Name = "Icon",
-			BackgroundTransparency = 1,
-			Image = props.Icon,
-			ScaleType = Enum.ScaleType.Fit,
-			Position = UDim2.fromOffset(8, -3),
-			Size = UDim2.fromOffset(60, 60),
-			ZIndex = 2,
-		}, window)
+	if props.Icon and sheet then
+		-- иконка крупнее шапки и чуть выступает за её угол, но не выше холста (поле окна 8 px)
+		StudKit.picture(window, props.Icon, -5, -7, headerH + 12, headerH + 12).ZIndex = 3
+		titleX = headerH + 13
+	elseif props.Icon then
+		StudKit.picture(window, props.Icon, 8, -3, 60, 60)
 		titleX = 74
 	end
+	local closeSize = sheet and headerH - 8 or 46
+	local free = props.W - titleX - (props.OnClose and closeSize + 22 or 16)
 	StudKit.text(window, {
 		Name = "Title",
 		Text = props.Title,
@@ -687,25 +833,39 @@ function StudKit.window(canvas, props)
 		Thickness = 3,
 		Stroke = theme.text,
 		AlignX = props.OnClose and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center,
-		Position = UDim2.fromOffset(titleX, 9),
-		Size = UDim2.new(1, -titleX - (props.OnClose and 68 or 16), 0, 40),
+		Position = UDim2.fromOffset(titleX, sheet and headerH * 0.14 or 9),
+		Size = UDim2.fromOffset(props.TitleW or free, sheet and headerH * 0.72 or 40),
 		ZIndex = 2,
 	})
 	if props.OnClose then
-		local close =
-			StudKit.button(window, { Name = "Close", Text = "X", Theme = "red", Max = 28, ZIndex = 3, OnActivated = props.OnClose })
-		StudKit.place(close, props.W - 52, 6, 46, 46)
+		local close = StudKit.button(window, {
+			Name = "Close",
+			Text = "X",
+			Theme = "red",
+			Max = 28,
+			ZIndex = 3,
+			Round = sheet ~= nil,
+			OnActivated = props.OnClose,
+		})
+		StudKit.place(close, props.W - closeSize - 6, (headerH - closeSize) / 2, closeSize, closeSize)
 	end
 	local body = make("Frame", {
 		Name = "Body",
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(0, HEADER),
-		Size = UDim2.new(1, 0, 1, -HEADER),
+		Position = UDim2.fromOffset(0, headerH),
+		Size = UDim2.new(1, 0, 1, -headerH),
 	}, window)
 
 	local pop = make("UIScale", { Name = "Pop", Scale = 0.86 }, window)
 	TweenService:Create(pop, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
-	return { root = root, window = window, body = body, W = props.W, H = props.H - HEADER }
+	return {
+		root = root,
+		window = window,
+		body = body,
+		W = props.W,
+		H = props.H - headerH,
+		header = { x = titleX, w = free, h = headerH },
+	}
 end
 
 return StudKit

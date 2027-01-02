@@ -28,7 +28,7 @@ local INNER = 4 -- запас внутри прокрутки: обводка к
 local BAR = 6 -- толщина полосы прокрутки
 local CARD_MIN_W, CARD_MAX_H = 74, 190
 local ROW_MIN_H, ROW_MAX_H = 46, 64
-local ROW_COLOR = Color3.fromRGB(92, 84, 168)
+local ROW_COLOR = Color3.fromRGB(88, 78, 106)
 
 local TABS = {
 	{ id = "daily", text = "7 күн" },
@@ -112,7 +112,8 @@ function RewardsUi:open()
 		H = math.min(m.H - MARGIN * 2, MAX_H),
 		Title = "Сыйлықтар",
 		Icon = StudKit.REWARDS_ICON_ID,
-		Theme = "blue",
+		Theme = "violet",
+		Sheet = StudKit.sheetHeader(m),
 		ZIndex = 20,
 		OnClose = function()
 			self:close()
@@ -176,7 +177,8 @@ end
 
 -- Кнопка без OnActivated не нажимается. Soon: метка «Жақында» на верхнем крае
 local function button(parent, x, y, w, h, props)
-	props.Theme = props.OnActivated and (props.Theme or "green") or "gray"
+	props.Theme = props.OnActivated and (props.Theme or "grass") or "gray"
+	props.Round = true
 	local b = StudKit.button(parent, props)
 	StudKit.place(b, x, y, w, h)
 	b.Interactable = props.OnActivated ~= nil
@@ -247,18 +249,8 @@ end
 -- Возвращает полоску состояния внизу карточки
 local STATUS_H = 30
 local function card(parent, x, y, w, h, props)
-	local theme = StudKit.THEMES[props.Theme]
-	local frame = make("Frame", {
-		Name = props.Name,
-		BackgroundColor3 = WHITE,
-		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(x, y),
-		Size = UDim2.fromOffset(w, h),
-	}, parent)
-	StudKit.corner(frame, 8)
-	StudKit.gradient(frame, theme.face)
-	StudKit.stroke(frame, theme.edge, 3)
-	label(frame, "Title", props.Title, 4, 3, w - 8, 20, { Stroke = theme.text, Max = 20 })
+	local frame = StudKit.card(parent, props.Name, props.Theme, x, y, w, h)
+	label(frame, "Title", props.Title, 4, 3, w - 8, 20, { Stroke = StudKit.THEMES[props.Theme].text, Max = 20 })
 	local bottom = h - (props.Status and STATUS_H + 3 or 4)
 	if props.Value then
 		bottom -= 22
@@ -398,7 +390,7 @@ function draw.daily(self, parent, area)
 			local done, isNow = day <= taken, day == now
 			card(list, x, y, w, h, {
 				Name = "Day" .. day,
-				Theme = done and "gray" or isNow and "green" or day == #prizes and "yellow" or "blue",
+				Theme = done and "gray" or isNow and "grass" or day == #prizes and "yellow" or "sky",
 				Title = ("%d-күн"):format(day),
 				Icon = StudKit.CURRENCY_ICON_ID,
 				Value = ("$%d"):format(prizes[day]),
@@ -445,7 +437,7 @@ function draw.time(self, parent, area)
 			local left = minutes[i] * 60 - played()
 			local status = card(list, x, y, w, h, {
 				Name = "Time" .. minutes[i],
-				Theme = left <= 0 and "green" or "blue",
+				Theme = left <= 0 and "grass" or "sky",
 				Title = minutesText(minutes[i]),
 				Icon = StudKit.ICONS.clock,
 				Done = left <= 0,
@@ -500,7 +492,7 @@ function draw.streak(self, parent, area)
 			local reached = best >= goals[i]
 			card(list, x, y, w, h, {
 				Name = "Streak" .. goals[i],
-				Theme = reached and "green" or "slate",
+				Theme = reached and "grass" or "navy",
 				Title = ("%dx"):format(goals[i]),
 				Icon = StudKit.ICONS.fire,
 				Done = reached,
@@ -603,9 +595,14 @@ end
 
 function RewardsUi:_tabs(parent, w)
 	local tabW = math.min((w - PAD * 2) / #TABS, TAB_MAX_W)
-	local bar = StudKit.inset(parent, { Name = "Tabs" })
-	bar.Position = UDim2.fromOffset((w - tabW * #TABS) / 2, GAP)
-	bar.Size = UDim2.fromOffset(tabW * #TABS, TABS_H)
+	local bar = make("Frame", {
+		Name = "Tabs",
+		BackgroundColor3 = StudKit.COLORS.sheetEdge,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset((w - tabW * #TABS) / 2, GAP + 2),
+		Size = UDim2.fromOffset(tabW * #TABS, TABS_H),
+	}, parent)
+	StudKit.corner(bar, TABS_H / 2)
 	for i, tab in TABS do
 		local active = tab.id == self._tab
 		local b = make("TextButton", {
@@ -620,7 +617,7 @@ function RewardsUi:_tabs(parent, w)
 			ZIndex = 3,
 		}, bar)
 		if active then
-			StudKit.corner(b, 7)
+			StudKit.corner(b, TABS_H / 2 - 2)
 			StudKit.gradient(b, StudKit.THEMES.yellow.face)
 		end
 		label(b, "Label", tab.text, 6, 5, tabW - 16, TABS_H - 14, { Max = 18 })
