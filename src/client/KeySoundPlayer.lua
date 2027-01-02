@@ -3,6 +3,7 @@
 -- Для обычных букв: пул из POOL_SIZE заранее созданных Sound, проигрываются по кругу,
 -- чтобы быстрые нажатия не обрезали друг друга и не создавали новых объектов.
 -- Остальные звуки (стереть/отправить/принято/ошибка/тик) по одному Sound.
+-- Принято/ошибка/тик берутся из KeySoundsConfig.Common, если у пака нет своих; щелчок кнопок меню всегда оттуда.
 -- При смене пака старые Sound уничтожает Trove: утечек нет.
 -- Частые нажатия: буквы звучат не чаще раза в MIN_KEY_GAP, повторное прослушивание обрывает прошлое.
 
@@ -13,6 +14,7 @@ local SoundService = game:GetService("SoundService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local KeySoundsConfig = require(Shared:WaitForChild("KeySoundsConfig"))
 local Trove = require(Shared:WaitForChild("Trove"))
+local AudioBus = require(script.Parent:WaitForChild("AudioBus"))
 
 local POOL_SIZE = 8 -- 5 тоже работает, но при быстрой печати звуки начнут обрываться
 local VOLUME_MIN, VOLUME_MAX = 0.9, 1.0
@@ -37,16 +39,20 @@ local folder = Instance.new("Folder")
 folder.Name = "KeySounds"
 folder.Parent = SoundService
 
-local function newSound(trove: Trove.Trove, name: string, id: string): Sound?
+-- channel: канал громкости из AudioConfig
+local function newSound(trove: Trove.Trove, name: string, id: string, channel: string): Sound?
 	if id == "" then
 		return nil
 	end
 	local s = trove:Add(Instance.new("Sound"))
 	s.Name = name
 	s.SoundId = id
+	s.SoundGroup = AudioBus.group(channel)
 	s.Parent = folder
 	return s
 end
+
+local clickSound = newSound(Trove.new(), "Click", KeySoundsConfig.Common.ClickSoundId, "UI") -- живёт всегда, от пака не зависит
 
 local function clear()
 	packTrove:Clean() -- уничтожает все Sound прошлого пака
@@ -92,13 +98,13 @@ function KeySoundPlayer.SetPack(packId: string)
 	currentPack = pack
 
 	for i = 1, POOL_SIZE do
-		local s = newSound(packTrove, "Key" .. i, pack.KeySoundId)
+		local s = newSound(packTrove, "Key" .. i, pack.KeySoundId, "Keys")
 		if s then
 			keyPool[#keyPool + 1] = s
 		end
 	end
 	-- Если своего звука нет, берём запасной и меняем тон, чтобы кнопки звучали по-разному
-	local function single(name: string, id: string, fallbacks: { { string | number } })
+	local function single(name: string, id: string, fallbacks: { { string | number } }, channel: string)
 		local useId, mul = id, 1
 		if useId == "" then
 			for _, f in fallbacks do
@@ -108,17 +114,18 @@ function KeySoundPlayer.SetPack(packId: string)
 				end
 			end
 		end
-		local s = newSound(packTrove, name, useId)
+		local s = newSound(packTrove, name, useId, channel)
 		if s then
 			singles[name] = s
 			speedMul[name] = mul
 		end
 	end
-	single("Backspace", pack.BackspaceSoundId, { { pack.KeySoundId, 0.75 } })
-	single("Submit", pack.SubmitSoundId, { { pack.KeySoundId, 1.25 } })
-	single("Accepted", pack.AcceptSoundId, { { pack.SubmitSoundId, 1 }, { pack.KeySoundId, 1.15 } })
-	single("Rejected", pack.RejectSoundId, { { pack.BackspaceSoundId, 1 }, { pack.KeySoundId, 0.7 } })
-	single("Tick", pack.TickSoundId, {})
+	single("Backspace", pack.BackspaceSoundId, { { pack.KeySoundId, 0.75 } }, "Keys")
+	single("Submit", pack.SubmitSoundId, { { pack.KeySoundId, 1.25 } }, "Keys")
+	local common = KeySoundsConfig.Common
+	single("Accepted", pack.AcceptSoundId, { { common.AcceptSoundId, 1 } }, "Correct")
+	single("Rejected", pack.RejectSoundId, { { common.RejectSoundId, 1 } }, "Wrong")
+	single("Tick", pack.TickSoundId, { { common.TickSoundId, 1 } }, "Timer")
 
 	-- Предзагрузка, чтобы первое нажатие не запаздывало
 	task.spawn(function()
@@ -145,7 +152,7 @@ function KeySoundPlayer.Preview(packId: string)
 	previewTrove:Add(task.spawn(function()
 		local played: { Sound } = {}
 		for _, item in seq do
-			local s = newSound(previewTrove, "Preview", item[1] :: string)
+			local s = newSound(previewTrove, "Preview", item[1] :: string, "Keys")
 			if s then
 				played[#played + 1] = s
 				fire(s, item[2] :: number)
@@ -187,11 +194,33 @@ function KeySoundPlayer.PlayWordAccepted(wordLength: number)
 end
 
 function KeySoundPlayer.PlayWordRejected()
-	playSingle("Rejected", randomSpeed() * 0.9)
+	playSingle("Rejected", 1)
 end
 
 function KeySoundPlayer.PlayTick()
 	playSingle("Tick", 1)
+end
+
+-- Кнопки меню и окон (StudKit.onClick)
+function KeySoundPlayer.PlayClick()
+	if enabled and clickSound then
+		fire(clickSound, 1)
+	end
+end
+
+-- Образец звука канала: игрок отпустил ползунок в окне «Баптаулар». У музыки образца нет, её слышно и так
+function KeySoundPlayer.PlaySample(channel: string)
+	if channel == "Keys" then
+		KeySoundPlayer.PlayKey()
+	elseif channel == "Correct" then
+		KeySoundPlayer.PlayWordAccepted(5)
+	elseif channel == "Wrong" then
+		KeySoundPlayer.PlayWordRejected()
+	elseif channel == "Timer" then
+		KeySoundPlayer.PlayTick()
+	elseif channel ~= "LobbyMusic" then
+		KeySoundPlayer.PlayClick()
+	end
 end
 
 function KeySoundPlayer.Destroy()

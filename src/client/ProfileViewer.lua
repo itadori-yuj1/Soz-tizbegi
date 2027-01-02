@@ -124,7 +124,7 @@ local function showButton(prompt, inputType)
 	trove:Connect(button:GetPropertyChangedSignal("GuiState"), function()
 		plate.BackgroundColor3 = PLATE_STATE[button.GuiState] or PLATE
 	end)
-	trove:Connect(button.Activated, function()
+	StudKit.onClick(button, function()
 		view(target)
 	end)
 	trove:Connect(prompt.PromptHidden, function()

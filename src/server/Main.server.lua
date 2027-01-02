@@ -14,6 +14,7 @@ local PublicProfile = require(script.Parent.PublicProfile)
 local DailyRewards = require(script.Parent.DailyRewards)
 local Leaderboard = require(script.Parent.Leaderboard)
 local AdminCash = require(script.Parent.AdminCash)
+local AudioSettings = require(script.Parent.AudioSettings)
 local Bot = require(script.Parent.BotAI)
 
 -- Remotes
@@ -45,6 +46,7 @@ local viewProfile = makeRemote("ViewProfile", "RemoteFunction") -- клиент 
 local dailyReward = makeRemote("DailyReward", "RemoteFunction") -- клиент -> сервер (true — взять): ежедневная награда
 local leaderboard = makeRemote("Leaderboard", "RemoteFunction") -- клиент -> сервер: рейтинг игроков сервера
 local adminCash = makeRemote("AdminCash") -- клиент -> сервер (сумма): выдача cash, права проверяет AdminCash
+local audioSettings = makeRemote("AudioSettings") -- громкость: клиент -> сервер (изменённые каналы), сервер -> клиент (сохранённые)
 
 -- Словарь
 local dict = Dictionary.new(ServerStorage:WaitForChild("WordData"))
@@ -66,6 +68,7 @@ PublicProfile.init(viewProfile)
 DailyRewards.init(dailyReward)
 Leaderboard.init(leaderboard)
 AdminCash.init(adminCash)
+AudioSettings.init(audioSettings)
 
 -- Простейший лимит: не больше 6 отправок слова в секунду
 local submitLog = {}

@@ -4,8 +4,7 @@
 -- Другой текст вместо "" не пиши: пак появится в магазине и будет молчать (см. isAvailable).
 -- Важно: используй только аудио, которое доступно твоей игре (свои загрузки или явно открытые).
 --
--- Accept/Reject/Tick необязательные: если пусты, Accept берёт SubmitSoundId,
--- Reject берёт BackspaceSoundId, Tick молчит.
+-- Accept/Reject/Tick в паке необязательные: пусто = общий звук игры из KeySoundsConfig.Common.
 
 export type Pack = {
 	Id: string,
@@ -24,6 +23,14 @@ export type Pack = {
 local KeySoundsConfig = {}
 
 KeySoundsConfig.DEFAULT_ID = "default_red"
+
+-- Общие звуки игры, не зависят от выбранного пака. "" = звука нет
+KeySoundsConfig.Common = {
+	AcceptSoundId = "rbxassetid://101998761022990", -- correct.ogg: слово принято, 0,96 с
+	RejectSoundId = "rbxassetid://102287170576162", -- wrong.ogg: слово отклонено, 0,32 с
+	TickSoundId = "rbxassetid://134194384785766", -- timer_tick.ogg: последние 3 секунды хода, 0,09 с
+	ClickSoundId = "rbxassetid://136678681174871", -- ui_click.ogg: кнопки меню и окон, 0,1 с
+}
 
 KeySoundsConfig.Packs = {
 	{
