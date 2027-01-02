@@ -14,6 +14,8 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 
+local KeySoundPlayer = require(script.Parent:WaitForChild("KeySoundPlayer"))
+
 local StudKit = {}
 
 local RGB = Color3.fromRGB
@@ -50,6 +52,7 @@ StudKit.ICONS = {
 	ticket = "rbxassetid://121825811165728", -- Ticket/Golden Ticket 1st Outline
 	crown = "rbxassetid://99075977473111", -- Crown/Crown 1st Outline
 	lock = "rbxassetid://99673707827333", -- Lock/Lock 1st Outline
+	gear = "rbxassetid://75107759162473", -- Main/Settings/Settings 1 1st Outline
 }
 
 StudKit.COLORS = {
@@ -378,6 +381,14 @@ function StudKit.onPress(button, onChange)
 	end)
 end
 
+-- Нажатие кнопки меню: щелчок и действие. Клавиши и плитки букв звучат сами, им это не нужно
+function StudKit.onClick(button, callback)
+	return button.Activated:Connect(function(...)
+		KeySoundPlayer.PlayClick()
+		callback(...)
+	end)
+end
+
 -- Кнопка чуть растёт под мышью и сжимается при нажатии
 local function springy(b, hover)
 	local scale = make("UIScale", { Name = "ButtonScale" }, b)
@@ -469,7 +480,7 @@ function StudKit.button(parent, props)
 
 	springy(b, 1.04)
 	if props.OnActivated then
-		b.Activated:Connect(props.OnActivated)
+		StudKit.onClick(b, props.OnActivated)
 	end
 	return b
 end
@@ -559,7 +570,7 @@ function StudKit.tile(parent, props)
 	local setBadge = countBadge(b, UDim2.fromScale(0.36, 0.36))
 	springy(b, 1.06)
 	if props.OnActivated then
-		b.Activated:Connect(props.OnActivated)
+		StudKit.onClick(b, props.OnActivated)
 	end
 	return b, setBadge
 end
@@ -608,7 +619,7 @@ function StudKit.arrowButton(parent, props)
 	end
 	springy(b, 1.06)
 	if props.OnActivated then
-		b.Activated:Connect(props.OnActivated)
+		StudKit.onClick(b, props.OnActivated)
 	end
 	return b, arrow, countBadge(b, UDim2.fromScale(0.55, 0.46))
 end

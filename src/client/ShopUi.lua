@@ -284,13 +284,14 @@ function ShopUi:_packCard(parent, pack, x, y, w, h)
 	end
 	local card = StudKit.card(parent, "Card_" .. pack.Id, "sky", x, y, w, h)
 	-- вся карточка открывает пак слева, кнопки лежат выше
-	make("TextButton", {
+	local hit = make("TextButton", {
 		Name = "Select",
 		BackgroundTransparency = 1,
 		Text = "",
 		Size = UDim2.fromScale(1, 1),
 		ZIndex = 3,
-	}, card).Activated:Connect(function()
+	}, card)
+	StudKit.onClick(hit, function()
 		self._selected = pack.Id
 		self:_render()
 	end)
@@ -425,13 +426,14 @@ function ShopUi:_tabs(parent, w, h)
 			StudKit.packKey(face, "default_red", 10, 8, size - 4)
 		end
 		caption(face, tab.text, size + 14, h * 0.22, tabW - size - 20, h * 0.56, 19)
-		make("TextButton", {
+		local hit = make("TextButton", {
 			Name = "Open",
 			BackgroundTransparency = 1,
 			Text = "",
 			Size = UDim2.fromScale(1, 1),
 			ZIndex = 4,
-		}, face).Activated:Connect(function()
+		}, face)
+		StudKit.onClick(hit, function()
 			if self._tab ~= tab.id then
 				self._tab, self._scroll = tab.id, nil
 				self:_render()

@@ -624,7 +624,7 @@ function RewardsUi:_tabs(parent, w)
 		if tab.id == "daily" and self._daily and self._daily.canClaim then
 			alert(b, tabW - 11, 7)
 		end
-		b.Activated:Connect(function()
+		StudKit.onClick(b, function()
 			if self._tab ~= tab.id then
 				self._tab, self._scroll = tab.id, nil
 				self:_render()

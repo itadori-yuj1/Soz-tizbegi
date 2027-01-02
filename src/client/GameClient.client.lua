@@ -10,6 +10,8 @@ local SocialService = game:GetService("SocialService")
 local TextChatService = game:GetService("TextChatService")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local Icon = require(ReplicatedStorage.Shared:WaitForChild("TopbarPlus"))
+local AudioBus = require(script.Parent.AudioBus)
 local Keyboard = require(script.Parent.Keyboard)
 local MatchHud = require(script.Parent.MatchHud)
 local DuelHud = require(script.Parent.DuelHud)
@@ -25,6 +27,7 @@ local RatingUi = require(script.Parent.RatingUi)
 local StudKit = require(script.Parent.StudKit)
 local LobbyBar = require(script.Parent.LobbyBar)
 local AdminPanel = require(script.Parent.AdminPanel)
+local SettingsUi = require(script.Parent.SettingsUi)
 local TableSigns = require(script.Parent.TableSigns)
 local TableBubble = require(script.Parent.TableBubble)
 local TierReveal = require(script.Parent.TierReveal)
@@ -116,6 +119,7 @@ local lastLevel = "easy"
 local inGame = false
 local practiceEnded = false -- партия с ботом закончилась, игрок ещё за столом с экраном результата
 local lobbyBar
+local gear -- шестерёнка в полосе Roblox
 local lastProfile = nil
 local adminPanel = nil -- есть только у админа
 local waitingAlone = false -- сидит за столом один, соперника ещё нет
@@ -126,6 +130,10 @@ local LOBBY_BANNER_TOP = 8 -- в лобби баннер стоит под по�
 local function refreshLobbyUi()
 	local inLobby = (mode == nil) and not inGame
 	lobbyBar:setVisible(inLobby)
+	AudioBus.setLobbyMusic(inLobby)
+	if gear.isEnabled ~= inLobby then
+		gear:setEnabled(inLobby) -- в партии на её месте карточки хода
+	end
 	if inLobby then
 		hud:setBannerTop(LOBBY_BANNER_TOP, lobbyBar:topInsets())
 	else
@@ -220,6 +228,15 @@ inventory = ShopUi.new(screen.canvas, packActions, true)
 local me = { id = player.UserId, name = player.Name, displayName = player.DisplayName }
 local profileUi = ProfileUi.new(screen.canvas, me)
 local ratingUi = RatingUi.new(screen.canvas)
+local settingsUi = SettingsUi.new(screen.canvas, {
+	onClosed = function()
+		gear:deselect() -- закрыли крестиком или началась партия
+	end,
+	onSample = KeySoundPlayer.PlaySample,
+})
+AudioBus.start(remotes:WaitForChild("AudioSettings"), function()
+	settingsUi:refresh()
+end)
 
 -- Ежедневная награда: один запрос при входе, дальше только по нажатию и при смене суток
 local rewardsUi
@@ -269,7 +286,7 @@ AvatarEditorService.PromptSetFavoriteCompleted:Connect(function(result)
 end)
 
 -- Окна лобби: открыто не больше одного, в партии все закрыты
-local windows = { shop, inventory, passUi, profileUi, rewardsUi, ratingUi }
+local windows = { shop, inventory, passUi, profileUi, rewardsUi, ratingUi, settingsUi }
 local function closeWindows()
 	for _, window in windows do
 		window:close()
@@ -283,6 +300,22 @@ local function windowOpen()
 	end
 	return false
 end
+
+-- Шестерёнка (TopbarPlus): выбрана, пока открыто окно «Баптаулар». Она видна и поверх затемнения других окон,
+-- поэтому сначала закрываем их
+gear = Icon.new():setName("Settings"):setImage(StudKit.ICONS.gear):setImageScale(0.8):align("Right")
+gear.toggled:Connect(function(selected, source)
+	if source == "User" then
+		KeySoundPlayer.PlayClick()
+	end
+	if selected then
+		closeWindows()
+		hud:hideOverlay()
+		settingsUi:open()
+	else
+		settingsUi:close()
+	end
+end)
 
 -- «Шақыру»: стандартное окно приглашения Roblox
 local inviting = false
