@@ -3,9 +3,13 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local AvatarEditorService = game:GetService("AvatarEditorService")
+local GroupService = game:GetService("GroupService")
 local GuiService = game:GetService("GuiService")
+local SocialService = game:GetService("SocialService")
 local TextChatService = game:GetService("TextChatService")
 
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local Keyboard = require(script.Parent.Keyboard)
 local MatchHud = require(script.Parent.MatchHud)
 local DuelHud = require(script.Parent.DuelHud)
@@ -15,6 +19,8 @@ local ProfileUi = require(script.Parent.ProfileUi)
 local ProfileViewer = require(script.Parent.ProfileViewer)
 local StreakBadges = require(script.Parent.StreakBadges)
 local ShopUi = require(script.Parent.ShopUi)
+local RewardsUi = require(script.Parent.RewardsUi)
+local RatingUi = require(script.Parent.RatingUi)
 local StudKit = require(script.Parent.StudKit)
 local LobbyBar = require(script.Parent.LobbyBar)
 local TableSigns = require(script.Parent.TableSigns)
@@ -34,6 +40,8 @@ local equipPack = remotes:WaitForChild("EquipPack")
 local requestState = remotes:WaitForChild("RequestState")
 local useBoost = remotes:WaitForChild("UseBoost")
 local pickLetter = remotes:WaitForChild("PickLetter")
+local dailyReward = remotes:WaitForChild("DailyReward")
+local leaderboard = remotes:WaitForChild("Leaderboard")
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "SozTizbegi"
@@ -104,7 +112,7 @@ local mode = nil
 local lastLevel = "easy"
 local inGame = false
 local practiceEnded = false -- партия с ботом закончилась, игрок ещё за столом с экраном результата
-local lobbyBar, shop, profileUi
+local lobbyBar
 local lastProfile = nil
 local waitingAlone = false -- сидит за столом один, соперника ещё нет
 local endShownAt = -math.huge
@@ -114,7 +122,11 @@ local LOBBY_BANNER_TOP = 8 -- в лобби баннер стоит под по�
 local function refreshLobbyUi()
 	local inLobby = (mode == nil) and not inGame
 	lobbyBar:setVisible(inLobby)
-	hud:setBannerTop(inLobby and LOBBY_BANNER_TOP or nil, inLobby and lobbyBar:topRight() or nil)
+	if inLobby then
+		hud:setBannerTop(LOBBY_BANNER_TOP, lobbyBar:topInsets())
+	else
+		hud:setBannerTop(nil)
+	end
 	hud:setBotOffer(waitingAlone and mode == "table" and not inGame)
 	TableSigns.setHidden(inGame or mode == "practice")
 	StreakBadges.setHidden(inGame or mode == "practice")
@@ -174,8 +186,8 @@ local function restoreNames()
 	table.clear(hiddenNames)
 end
 
--- Магазин: клиент только просит, сервер решает
-shop = ShopUi.new(screen.canvas, {
+-- Магазин и инвентарь: клиент только просит, сервер решает
+local packActions = {
 	buyCash = function(id)
 		buyPack:FireServer(id, "cash")
 	end,
@@ -188,16 +200,103 @@ shop = ShopUi.new(screen.canvas, {
 	preview = function(id)
 		KeySoundPlayer.Preview(id)
 	end,
+}
+local shop = ShopUi.new(screen.canvas, packActions)
+local inventory = ShopUi.new(screen.canvas, packActions, true)
+local me = { id = player.UserId, name = player.Name, displayName = player.DisplayName }
+local profileUi = ProfileUi.new(screen.canvas, me)
+local ratingUi = RatingUi.new(screen.canvas)
+
+-- Ежедневная награда: один запрос при входе, дальше только по нажатию и при смене суток
+local rewardsUi
+local dailyBusy = false
+local function askDaily(claim)
+	if dailyBusy then
+		return
+	end
+	dailyBusy = true
+	rewardsUi:setWaiting()
+	task.spawn(function()
+		local ok, state = pcall(dailyReward.InvokeServer, dailyReward, claim)
+		dailyBusy = false
+		state = ok and state or nil
+		rewardsUi:setState(state)
+		lobbyBar:setBadge("Daily", state and state.canClaim and 1 or nil)
+		if state and not state.canClaim then
+			task.delay(state.left + 2, askDaily, false)
+		end
+	end)
+end
+rewardsUi = RewardsUi.new(screen.canvas, {
+	claim = function()
+		askDaily(true)
+	end,
+	refresh = function()
+		askDaily(false)
+	end,
+	favorite = function()
+		AvatarEditorService:PromptSetFavorite(game.PlaceId, Enum.AvatarItemType.Asset, true)
+	end,
+	-- только по нажатию «Қосылу» и только в нашу группу: пока Config.GROUP_ID = 0, окно Roblox не открывается
+	joinGroup = function()
+		if Config.GROUP_ID > 0 then
+			pcall(GroupService.PromptJoinAsync, GroupService, Config.GROUP_ID)
+		end
+	end,
 })
 
-profileUi = ProfileUi.new(screen.canvas, { id = player.UserId, name = player.Name, displayName = player.DisplayName })
+-- Отказ игрока ничего не меняет: кнопку можно нажать ещё раз
+AvatarEditorService.PromptSetFavoriteCompleted:Connect(function(result)
+	if result == Enum.AvatarPromptResult.Success then
+		rewardsUi:setFavorite(true)
+	elseif result == Enum.AvatarPromptResult.Failed then
+		rewardsUi:setFavorite(false)
+	end
+end)
+
+-- Окна лобби: открыто не больше одного, в партии все закрыты
+local windows = { shop, inventory, profileUi, rewardsUi, ratingUi }
+local function closeWindows()
+	for _, window in windows do
+		window:close()
+	end
+end
+local function windowOpen()
+	for _, window in windows do
+		if window:isOpen() then
+			return true
+		end
+	end
+	return false
+end
+
+-- «Шақыру»: стандартное окно приглашения Roblox
+local inviting = false
+local function invite()
+	if inviting then
+		return
+	end
+	inviting = true
+	local ok, can = pcall(SocialService.CanSendGameInviteAsync, SocialService, player)
+	if ok and can then
+		ok = pcall(SocialService.PromptGameInvite, SocialService, player)
+	end
+	if not (ok and can) and mode == nil then
+		hud:setBanner("Шақыру қазір қолжетімсіз")
+		task.wait(3)
+		if mode == nil then
+			hud:setBanner(nil)
+		end
+	end
+	inviting = false
+end
 
 ProfileViewer.start({
 	canvas = screen.canvas,
 	playerGui = player.PlayerGui,
 	remote = remotes:WaitForChild("ViewProfile"),
 	canOpen = function()
-		return mode == nil and not inGame and not shop:isOpen() and not profileUi:isOpen()
+		return mode == nil and not inGame and not windowOpen()
 	end,
 })
 TableBubble.start({ bubble = remotes:WaitForChild("TableBubble"), typing = remotes:WaitForChild("Typing") }, function(p)
@@ -207,7 +306,9 @@ end)
 profileUpdate.OnClientEvent:Connect(function(profile)
 	lastProfile = profile
 	shop:setProfile(profile)
+	inventory:setProfile(profile)
 	profileUi:setProfile(profile)
+	rewardsUi:setProfile(profile)
 	KeySoundPlayer.SetPack(profile.equipped)
 	lobbyBar:setCash(profile.cash)
 end)
@@ -268,13 +369,28 @@ lobbyBar = LobbyBar.new(screen.canvas, {
 		requestProfile:FireServer() -- свежие числа с сервера, в том числе время в игре
 		profileUi:open()
 	end,
+	onInventory = function()
+		inventory:open()
+	end,
+	onDaily = function()
+		requestProfile:FireServer() -- серия и достижения
+		rewardsUi:open()
+	end,
+	onRating = function()
+		ratingUi:open()
+		local ok, rows = pcall(leaderboard.InvokeServer, leaderboard)
+		ratingUi:setRows(ok and rows or nil)
+	end,
+	onInvite = invite,
 })
+askDaily(false)
 
 -- Единственное место, где считается раскладка: сразу и при каждом изменении экрана
 screen.onLayout(function(m)
 	lobbyBar:layout(m)
-	shop:layout(m)
-	profileUi:layout(m)
+	for _, window in windows do
+		window:layout(m)
+	end
 	ProfileViewer.layout(m)
 	local keyboardTop = keyboard:layout(m) -- поле ввода отсчитывается от верха клавиатуры
 	hud:layout(m)
@@ -324,8 +440,7 @@ local function enterMatch(p)
 	practiceEnded = false
 	waitingAlone = false
 	setMatchChrome(true)
-	shop:close()
-	profileUi:close()
+	closeWindows()
 	ProfileViewer.close()
 	hud:hideOverlay()
 	hud:setBanner(nil)
@@ -392,8 +507,7 @@ tableState.OnClientEvent:Connect(function(p)
 		if not inGame then
 			mode = "table"
 			waitingAlone = not p.countdown
-			shop:close()
-			profileUi:close()
+			closeWindows()
 			refreshLobbyUi()
 			if p.countdown then
 				hud:closeOverlay("Menu") -- подсел соперник: партия с людьми важнее

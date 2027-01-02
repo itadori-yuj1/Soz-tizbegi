@@ -11,6 +11,8 @@ local TableService = require(script.Parent.TableService)
 local DataService = require(script.Parent.DataService)
 local ShopService = require(script.Parent.ShopService)
 local PublicProfile = require(script.Parent.PublicProfile)
+local DailyRewards = require(script.Parent.DailyRewards)
+local Leaderboard = require(script.Parent.Leaderboard)
 local Bot = require(script.Parent.BotAI)
 
 -- Remotes
@@ -18,8 +20,8 @@ local remotes = Instance.new("Folder")
 remotes.Name = "SozRemotes"
 remotes.Parent = ReplicatedStorage
 
-local function makeRemote(name)
-	local r = Instance.new("RemoteEvent")
+local function makeRemote(name, class)
+	local r = Instance.new(class or "RemoteEvent")
 	r.Name = name
 	r.Parent = remotes
 	return r
@@ -38,9 +40,9 @@ local pickLetter = makeRemote("PickLetter") -- клиент -> сервер (tur
 local useBoost = makeRemote("UseBoost") -- клиент -> сервер (turnId, "hint"|"time"): «Көмек» и «+15 сек»
 local typing = makeRemote("Typing") -- клиент -> сервер (turnId, n): сколько букв набрано, без самого слова
 local tableBubble = makeRemote("TableBubble") -- сервер -> все клиенты: бабл хода над столом (TableBubbles)
-local viewProfile = Instance.new("RemoteFunction") -- клиент -> сервер (UserId): публичный профиль другого игрока
-viewProfile.Name = "ViewProfile"
-viewProfile.Parent = remotes
+local viewProfile = makeRemote("ViewProfile", "RemoteFunction") -- клиент -> сервер (UserId): публичный профиль другого игрока
+local dailyReward = makeRemote("DailyReward", "RemoteFunction") -- клиент -> сервер (true — взять): ежедневная награда
+local leaderboard = makeRemote("Leaderboard", "RemoteFunction") -- клиент -> сервер: рейтинг игроков сервера
 
 -- Словарь
 local dict = Dictionary.new(ServerStorage:WaitForChild("WordData"))
@@ -59,6 +61,8 @@ ShopService.init({
 })
 DataService.init()
 PublicProfile.init(viewProfile)
+DailyRewards.init(dailyReward)
+Leaderboard.init(leaderboard)
 
 -- Простейший лимит: не больше 6 отправок слова в секунду
 local submitLog = {}

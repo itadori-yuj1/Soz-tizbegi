@@ -24,6 +24,11 @@ StudKit.FONT = Font.new("rbxasset://fonts/families/Arimo.json", Enum.FontWeight.
 -- Иконка виртуальных долларов, одна на весь интерфейс: Currency/Cash/Green Cash 1st Outline.
 -- Рядом с ней пишется только число; знак $ ставится там, где иконки нет («$150», «+$10»).
 StudKit.CURRENCY_ICON_ID = "rbxassetid://88694661500877"
+-- Плитки лобби «Сыйлық», «Заттар», «Шақыру» и «Рейтинг»
+StudKit.REWARDS_ICON_ID = "rbxassetid://117389287600152" -- Item/Gift/Red Gift 1st Outline
+StudKit.INVENTORY_ICON_ID = "rbxassetid://128512969418141" -- Item/Backpack/Backpack 1st Outline
+StudKit.INVITE_ICON_ID = "rbxassetid://73659702190059" -- Player/Add Player/Add Player 1st Outline
+StudKit.RATING_ICON_ID = "rbxassetid://85191169051998" -- Item/Trophy/Golden Trophy 1st Outline
 
 -- ID из src/CheckUIIcons.luau. Картинки только украшают: если какая-то не загрузится, подписи и фон остаются.
 -- Текстуры «стадов» из оригинала (140544932962041) здесь нет: чужим играм она не отдаётся.
@@ -33,11 +38,15 @@ StudKit.ICONS = {
 	practice = "rbxassetid://102422093979712", -- Item/Target/Target 1st Outline
 	heart = "rbxassetid://123551223225225", -- Heart/Heart 1st Outline
 	fire = "rbxassetid://110569308449201", -- Main/Fire 2/Fire Outline
-	trophy = "rbxassetid://85191169051998", -- Item/Trophy/Golden Trophy 1st Outline
+	trophy = StudKit.RATING_ICON_ID,
 	star = "rbxassetid://105103627769338", -- Main/Star/Golden Star 1st Outline
 	book = "rbxassetid://116366045684496", -- Item/Book/Blue Book 1st Outline
 	clock = "rbxassetid://77081812380832", -- Item/Clock/Clock 1st Outline
 	player = "rbxassetid://84565274576236", -- Player/Player/Player 1st Outline
+	group = "rbxassetid://118172592365461", -- Player/Player/4 Players 1st Outline
+	check = "rbxassetid://75340450258025", -- UI/Checkmark/Checkmark 1st Outline
+	chest = "rbxassetid://96112047202196", -- Item/Chest/Chest 1st Outline
+	medal = "rbxassetid://101110170593107", -- Item/Medal/Golden Medal 1st Outline
 }
 
 StudKit.COLORS = {
@@ -84,6 +93,12 @@ StudKit.THEMES = {
 		lip = seq(RGB(170, 100, 0), RGB(120, 60, 0)),
 		edge = RGB(60, 32, 0),
 		text = RGB(70, 40, 0),
+	},
+	purple = {
+		face = seq(RGB(226, 130, 255), RGB(170, 60, 255), RGB(120, 20, 230)),
+		lip = seq(RGB(90, 10, 150), RGB(60, 0, 110)),
+		edge = RGB(30, 0, 50),
+		text = RGB(40, 0, 60),
 	},
 	gray = {
 		face = seq(RGB(230, 234, 240), RGB(190, 196, 206), RGB(150, 160, 176)),
@@ -386,6 +401,34 @@ function StudKit.button(parent, props)
 	return b
 end
 
+-- Число в красном кружке у правого верхнего угла. Возвращает setBadge(n): nil или 0 прячет его
+local function countBadge(parent, size)
+	local badge = make("Frame", {
+		Name = "Count",
+		Visible = false,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(1, -3, 0, 9),
+		Size = size,
+		BackgroundColor3 = RGB(232, 40, 52),
+		BorderSizePixel = 0,
+		ZIndex = 5,
+	}, parent)
+	make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, badge)
+	StudKit.stroke(badge, StudKit.COLORS.insetStroke, 2)
+	local number = StudKit.text(badge, {
+		Name = "Number",
+		Thickness = 1,
+		Max = 18,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.86, 0.8),
+	})
+	return function(n)
+		badge.Visible = n ~= nil and n > 0
+		number.Text = n and (n > 9 and "9+" or tostring(n)) or ""
+	end
+end
+
 -- Квадратная плитка: крупная иконка, подпись поверх нижнего края, счётчик в углу.
 -- props: Name, Text, Theme, Icon, OnActivated. Размер задаёт родитель, квадрат держит UIAspectRatioConstraint.
 -- Возвращает кнопку и setBadge(n): число в красном кружке, nil или 0 прячет его.
@@ -440,37 +483,15 @@ function StudKit.tile(parent, props)
 		Size = UDim2.new(1, 2, 0.33, 0),
 		ZIndex = 4,
 	})
-	local badge = make("Frame", {
-		Name = "Count",
-		Visible = false,
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(1, -3, 0, 9),
-		Size = UDim2.fromScale(0.36, 0.36),
-		BackgroundColor3 = RGB(232, 40, 52),
-		BorderSizePixel = 0,
-		ZIndex = 5,
-	}, b)
-	make("UICorner", { CornerRadius = UDim.new(0.5, 0) }, badge)
-	StudKit.stroke(badge, StudKit.COLORS.insetStroke, 2)
-	local number = StudKit.text(badge, {
-		Name = "Number",
-		Thickness = 1,
-		Max = 18,
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromScale(0.86, 0.8),
-	})
+	local setBadge = countBadge(b, UDim2.fromScale(0.36, 0.36))
 	springy(b, 1.06)
 	if props.OnActivated then
 		b.Activated:Connect(props.OnActivated)
 	end
-	return b, function(n)
-		badge.Visible = n ~= nil and n > 0
-		number.Text = n and (n > 9 and "9+" or tostring(n)) or ""
-	end
+	return b, setBadge
 end
 
--- Кнопка-стрелка: размер задаёт рамка-родитель. Возвращает кнопку и рисунок стрелки.
+-- Кнопка-стрелка: размер задаёт рамка-родитель. Возвращает кнопку, рисунок стрелки и setBadge(n), как у плитки.
 -- Стрелка собрана из рамок (картинки для неё в наборе нет): Rotation 0 — влево, 180 — вправо.
 function StudKit.arrowButton(parent, props)
 	local theme = StudKit.THEMES[props.Theme or "gray"]
@@ -516,7 +537,7 @@ function StudKit.arrowButton(parent, props)
 	if props.OnActivated then
 		b.Activated:Connect(props.OnActivated)
 	end
-	return b, arrow
+	return b, arrow, countBadge(b, UDim2.fromScale(0.55, 0.46))
 end
 
 -- ===== панели =====
@@ -602,7 +623,7 @@ function StudKit.cashCounter(parent, props)
 end
 
 -- Окно по центру с затемнением позади. Возвращает { root, window, body, W, H } (W, H — размер тела).
--- props: Name, W, H, Title, Theme (шапка), OnClose, ZIndex
+-- props: Name, W, H, Title, Icon (слева от заголовка), Theme (шапка), OnClose, ZIndex
 local HEADER = 58
 local BLEED = 200 -- затемнение выходит за холст: закрывает зону топбара и вырез
 function StudKit.window(canvas, props)
@@ -646,6 +667,19 @@ function StudKit.window(canvas, props)
 	}, window)
 	local theme = StudKit.THEMES[props.Theme or "blue"]
 	dressFace(header, theme)
+	local titleX = 16
+	if props.Icon then
+		make("ImageLabel", {
+			Name = "Icon",
+			BackgroundTransparency = 1,
+			Image = props.Icon,
+			ScaleType = Enum.ScaleType.Fit,
+			Position = UDim2.fromOffset(8, -3),
+			Size = UDim2.fromOffset(60, 60),
+			ZIndex = 2,
+		}, window)
+		titleX = 74
+	end
 	StudKit.text(window, {
 		Name = "Title",
 		Text = props.Title,
@@ -653,8 +687,8 @@ function StudKit.window(canvas, props)
 		Thickness = 3,
 		Stroke = theme.text,
 		AlignX = props.OnClose and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center,
-		Position = UDim2.fromOffset(16, 9),
-		Size = UDim2.new(1, props.OnClose and -84 or -32, 0, 40),
+		Position = UDim2.fromOffset(titleX, 9),
+		Size = UDim2.new(1, -titleX - (props.OnClose and 68 or 16), 0, 40),
 		ZIndex = 2,
 	})
 	if props.OnClose then
