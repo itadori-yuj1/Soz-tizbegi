@@ -13,6 +13,7 @@ local ShopService = require(script.Parent.ShopService)
 local PublicProfile = require(script.Parent.PublicProfile)
 local DailyRewards = require(script.Parent.DailyRewards)
 local Leaderboard = require(script.Parent.Leaderboard)
+local AdminCash = require(script.Parent.AdminCash)
 local Bot = require(script.Parent.BotAI)
 
 -- Remotes
@@ -43,6 +44,7 @@ local tableBubble = makeRemote("TableBubble") -- сервер -> все клие
 local viewProfile = makeRemote("ViewProfile", "RemoteFunction") -- клиент -> сервер (UserId): публичный профиль другого игрока
 local dailyReward = makeRemote("DailyReward", "RemoteFunction") -- клиент -> сервер (true — взять): ежедневная награда
 local leaderboard = makeRemote("Leaderboard", "RemoteFunction") -- клиент -> сервер: рейтинг игроков сервера
+local adminCash = makeRemote("AdminCash") -- клиент -> сервер (сумма): выдача cash, права проверяет AdminCash
 
 -- Словарь
 local dict = Dictionary.new(ServerStorage:WaitForChild("WordData"))
@@ -63,6 +65,7 @@ DataService.init()
 PublicProfile.init(viewProfile)
 DailyRewards.init(dailyReward)
 Leaderboard.init(leaderboard)
+AdminCash.init(adminCash)
 
 -- Простейший лимит: не больше 6 отправок слова в секунду
 local submitLog = {}
