@@ -24,6 +24,7 @@ local RewardsUi = require(script.Parent.RewardsUi)
 local RatingUi = require(script.Parent.RatingUi)
 local StudKit = require(script.Parent.StudKit)
 local LobbyBar = require(script.Parent.LobbyBar)
+local AdminPanel = require(script.Parent.AdminPanel)
 local TableSigns = require(script.Parent.TableSigns)
 local TableBubble = require(script.Parent.TableBubble)
 local TierReveal = require(script.Parent.TierReveal)
@@ -43,6 +44,7 @@ local useBoost = remotes:WaitForChild("UseBoost")
 local pickLetter = remotes:WaitForChild("PickLetter")
 local dailyReward = remotes:WaitForChild("DailyReward")
 local leaderboard = remotes:WaitForChild("Leaderboard")
+local adminCash = remotes:WaitForChild("AdminCash")
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "SozTizbegi"
@@ -115,6 +117,7 @@ local inGame = false
 local practiceEnded = false -- партия с ботом закончилась, игрок ещё за столом с экраном результата
 local lobbyBar
 local lastProfile = nil
+local adminPanel = nil -- есть только у админа
 local waitingAlone = false -- сидит за столом один, соперника ещё нет
 local endShownAt = -math.huge
 local RESULT_HOLD = 6 -- с: столько результат партии за столом не закрывается сам
@@ -320,6 +323,9 @@ profileUpdate.OnClientEvent:Connect(function(profile)
 	inventory:setProfile(profile)
 	profileUi:setProfile(profile)
 	rewardsUi:setProfile(profile)
+	if adminPanel then
+		adminPanel:setProfile(profile)
+	end
 	KeySoundPlayer.SetPack(profile.equipped)
 	lobbyBar:setCash(profile.cash)
 end)
@@ -413,6 +419,26 @@ screen.onLayout(function(m)
 	refreshLobbyUi()
 	updateSignsArea()
 end)
+
+-- Админ-панель: сервер пишет сюда только админу. У остальных игроков нет ни плитки, ни окна
+adminCash.OnClientEvent:Connect(function(message)
+	if message.kind == "access" and not adminPanel then
+		adminPanel = AdminPanel.new(screen.canvas, message.max, function(amount)
+			adminCash:FireServer(amount)
+		end)
+		adminPanel:layout(screen.metrics)
+		if lastProfile then
+			adminPanel:setProfile(lastProfile)
+		end
+		table.insert(windows, adminPanel)
+		lobbyBar:addAdmin(function()
+			adminPanel:open()
+		end)
+	elseif message.kind == "result" and adminPanel then
+		adminPanel:onResult(message)
+	end
+end)
+
 TableSigns.start()
 StreakBadges.start(player:WaitForChild("PlayerGui"))
 

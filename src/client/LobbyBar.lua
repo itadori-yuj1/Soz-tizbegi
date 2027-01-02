@@ -8,7 +8,7 @@
 --   телефон: меню у середины экрана, но выше джойстика, правая стопка прямо над кнопкой прыжка.
 -- Две стрелки сворачивают блоки за свой край, сами остаются у края: ToggleButton — меню и доллары
 -- (CollapsibleCluster), RailToggleButton — правую стопку (RailCluster). Пока стопка свёрнута, её счётчик
--- показывает стрелка. Док на месте всегда.
+-- показывает стрелка. Док на месте всегда. У админа правее дока ещё плитка «Админ» (addAdmin).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -199,6 +199,30 @@ function LobbyBar.new(canvas, callbacks)
 	return self
 end
 
+-- Плитка «Админ» правее дока: есть только у админа, остальные плитки из-за неё не сдвигаются
+function LobbyBar:addAdmin(onActivated)
+	if self._admin then
+		return
+	end
+	self._admin = slot(self.root, "AdminSlot")
+	StudKit.tile(self._admin, {
+		Name = "Admin",
+		Text = "Админ",
+		Theme = "gray",
+		Icon = StudKit.ICONS.crown,
+		OnActivated = onActivated,
+	})
+	self:_placeAdmin()
+end
+
+function LobbyBar:_placeAdmin()
+	local r = self._r
+	if self._admin and r then
+		self._admin.Position = UDim2.fromOffset(r.dockX + r.span + r.gap, r.dockY)
+		self._admin.Size = UDim2.fromOffset(r.tile, r.tile)
+	end
+end
+
 -- Куда приходят блок, стрелка и её поворот в текущем состоянии
 function LobbyBar:_goals(side)
 	local r, folded = self._r, side.collapsed
@@ -291,6 +315,7 @@ function LobbyBar:layout(m)
 	self:_arrange(self._menu, r.x, r.y)
 	self:_arrange(self._dock, r.dockX, r.dockY)
 	self:_arrange(self._rail, r.railX, r.railY)
+	self:_placeAdmin()
 	if m.touch then
 		-- место под доллары в колонке остаётся пустым, поэтому плитки не сдвигаются
 		self._cash.AnchorPoint = Vector2.new(0, 1)
